@@ -18,8 +18,11 @@ Model `gemini-3.5-flash-lite` (free tier; **not** a competition model); judge `g
 | Mean score over 6 dev tasks | 0.220 | 0.223 (Δ +0.003) |
 | seismic-diaphragm-shear | 0.170 | 0.182 |
 | Cost proxy (list price, 6 tasks) | $1.245 | $1.133 (−9%) |
+| footing-settlement-verification (added 2026-12-13) | 0.177 | 0.274 |
+| **Mean score over 7 dev tasks** | **0.214** | **0.230 (Δ +0.016)** |
+| Cost proxy (list price, 7 tasks) | $1.421 | $1.310 (−7.8%) |
 
-Reading: the verification layer is cheap and removes the "nothing written to disk" failure, but on a small free-tier model it does **not** move the score (our own bar was +0.05). Samples are n=1 per task and noisy. For reference the official starter (Pi on Claude Opus 5.5) scores 0.491 on the 29 dev tasks. Actual spend so far: $0.
+Reading: the verification layer is cheap and removes the "nothing written to disk" failure, but on a small free-tier model it does **not** move the score enough (our own bar was +0.05; the 7-task gain is +0.016). Samples are n=1 per task and noisy. For reference the official starter (Pi on Claude Opus 5.5) scores 0.491 on the 29 dev tasks. Actual spend so far: $0.
 
 ## Try it without Docker (Colab or any machine)
 
