@@ -1,0 +1,8 @@
+# Lint = real errors only (syntax, undefined names, unused imports/variables). The code uses
+# 2-space indent like the sponsor's sample, so no style rules are enforced.
+line-length = 200
+target-version = "py311"
+extend-exclude = ["taskbridge.py"]  # sponsor's file, kept byte-identical to upstream
+
+[lint]
+select = ["E9", "F"]

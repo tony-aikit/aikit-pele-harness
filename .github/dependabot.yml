@@ -1,0 +1,13 @@
+# Version-update PRs only; never auto-merged. Security alerts are handled in GitHub's Dependabot tab.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    labels: [dependencies]
+  - package-ecosystem: pip
+    directory: /
+    schedule: { interval: weekly }
+    open-pull-requests-limit: 3
+    labels: [dependencies]

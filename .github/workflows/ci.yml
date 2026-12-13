@@ -1,0 +1,138 @@
+# CI for the public AI Kit PELE harness. Modeled on AIKitLLC/embabel-agent's ci-full.yml
+# (build + ArcadeAttest decision gate with an evidence-pack artifact), adapted from Maven/JDK to Python.
+# Every job runs with NO API key and NO repository secret; the default GITHUB_TOKEN is read-only.
+name: CI
+
+on:
+  push:
+    branches: [main, "ci/**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  DECISION_RECORD: .arcade-attest/decision-record.json
+  LANGUAGE: python
+  ENFORCE_BLOCK: "true"
+  ATTEST_INSTALL: "arcade-attest[api] @ git+https://github.com/arcade-red-team/arcade-attest@378037292c77a8d09e8f5ef09c3602ed8741d150"
+  GITLEAKS_VERSION: "8.30.1"
+  GITLEAKS_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+
+jobs:
+  lint:
+    name: Lint (ruff)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - run: pip install ruff==0.17.7
+      - run: ruff check .
+
+  test:
+    name: Unit tests (py${{ matrix.python }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.12", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "${{ matrix.python }}", cache: pip, cache-dependency-path: requirements.txt }
+      - run: pip install -r requirements.txt nbformat
+      # Includes tests/test_e2e_mock.py: the whole agent loop against a scripted fake model server.
+      # Competition dev-task tests stay skipped (the dataset is gated and not in this repo).
+      - run: python -m unittest discover -s tests -v
+      - name: run_local.py starts without a key
+        run: python run_local.py --help > /dev/null
+
+  notebook:
+    name: Notebook structure check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - run: pip install nbformat
+      - run: python tools/check_notebook.py
+
+  secret-scan:
+    name: Secret scan (gitleaks)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - name: Install gitleaks (pinned release, checksum verified)
+        run: |
+          curl -sSfL -o gl.tgz "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "${GITLEAKS_SHA256}  gl.tgz" | sha256sum -c -
+          tar -xzf gl.tgz gitleaks && ./gitleaks version
+      - name: Scan full git history and working tree
+        run: |
+          ./gitleaks detect --source . --redact --no-banner --exit-code 1
+          ./gitleaks detect --source . --no-git --redact --no-banner --exit-code 1
+      - name: Block competition data and keys from being tracked
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)(artifacts|runs|dev-tasks)/|\.env($|\.)|\.(log|zip)$' || true)
+          if [ -n "$bad" ]; then echo "tracked files that must not be published:"; echo "$bad"; exit 1; fi
+
+  decision-gate:
+    name: ArcadeAttest decision gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - run: pip install "${ATTEST_INSTALL}"
+      - name: Resolve base/head and materialize trees
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            base="${{ github.event.pull_request.base.sha }}"; head="${{ github.event.pull_request.head.sha }}"
+          else
+            base="${{ github.event.before }}"; head="${{ github.sha }}"
+            if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+              base=$(git rev-list --max-parents=0 "$head" | tail -1)
+            fi
+          fi
+          echo "BASE_SHA=$base" >> "$GITHUB_ENV"; echo "HEAD_SHA=$head" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/base" "$RUNNER_TEMP/head" .attest-out
+          git archive "$base" | tar -x -C "$RUNNER_TEMP/base"
+          git archive "$head" | tar -x -C "$RUNNER_TEMP/head"
+          # the record must exist on both sides (a first-time record is read from head)
+          [ -f "$RUNNER_TEMP/base/$DECISION_RECORD" ] || { mkdir -p "$RUNNER_TEMP/base/.arcade-attest"; cp "$RUNNER_TEMP/head/$DECISION_RECORD" "$RUNNER_TEMP/base/$DECISION_RECORD"; }
+      - name: Evaluate
+        id: evaluate
+        run: |
+          set +e
+          arcade-attest evaluate --base "$RUNNER_TEMP/base" --head "$RUNNER_TEMP/head" \
+            --record "$RUNNER_TEMP/head/$DECISION_RECORD" --language "$LANGUAGE" --out .attest-out/evidence-pack.json > /dev/null
+          code=$?; set -e
+          verdict=$(python3 -c "import json;print(json.load(open('.attest-out/evidence-pack.json'))['verdict'])")
+          echo "verdict=$verdict" >> "$GITHUB_OUTPUT"
+          arcade-attest render-comment --pack .attest-out/evidence-pack.json --out .attest-out/comment.md
+          cat .attest-out/comment.md >> "$GITHUB_STEP_SUMMARY"
+          echo "verdict=$verdict (cli exit $code)"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with: { name: arcade-attest-evidence, path: .attest-out/, if-no-files-found: ignore, retention-days: 7 }
+      - name: Enforce
+        if: always()
+        run: |
+          echo "verdict=${{ steps.evaluate.outputs.verdict }} (llm_in_verdict: false)"
+          [ "${{ steps.evaluate.outputs.verdict }}" = BLOCK ] && [ "$ENFORCE_BLOCK" = true ] && exit 1 || true

@@ -1,6 +1,6 @@
 # AI Kit PELE harness
 
-[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tony-aikit/aikit-pele-harness/blob/main/notebooks/colab_quickstart.ipynb)
+[![CI](https://github.com/tony-aikit/aikit-pele-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/tony-aikit/aikit-pele-harness/actions/workflows/ci.yml) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tony-aikit/aikit-pele-harness/blob/main/notebooks/colab_quickstart.ipynb)
 
 An agent harness for [Physical-Engineering's Last Exam](https://www.kaggle.com/competitions/physical-engineerings-last-exam) (Google · Kaggle), built by **AI Kit LLC**. It is a short tool-calling loop (`bash`, `read_file`, `write_file`) on the sponsor's minimal sample, plus two additions:
 
@@ -47,6 +47,10 @@ uv run python eval/run.py ../aikit-pele-harness --tasks <dev-task> --model-base-
 
 `submission.yaml` shows the settings used (`VERIFY=1`, `MAX_CALLS=40`, pacing for the Gemini free tier). Model keys are never stored in this repo.
 
+## CI and maintainer
+
+CI (`.github/workflows/ci.yml`) runs lint, unit tests including a mocked end-to-end run of the agent loop, a notebook structure check, a gitleaks scan and an ArcadeAttest decision gate. No job needs an API key. A read-only daily maintainer report tracks the project goal and hard dates (see [MAINTAINER.md](MAINTAINER.md), [AGENTS.md](AGENTS.md)).
+
 ## Files
 
 | File | Purpose |
@@ -57,6 +61,7 @@ uv run python eval/run.py ../aikit-pele-harness --tasks <dev-task> --model-base-
 | `local_session.py`, `run_local.py` | Docker-free session and runner |
 | `tasks/beam-mini/` | Original demo task with data and reference grader |
 | `notebooks/colab_quickstart.ipynb` | Colab quickstart |
+| `tools/`, `maintainer/`, `.github/` | Notebook checker, maintainer report and goal file, CI |
 | `tests/` | Offline unit tests (`python -m unittest discover -s tests`) |
 
 ## License and attribution
