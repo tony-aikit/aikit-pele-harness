@@ -50,7 +50,7 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with: { python-version: "${{ matrix.python }}", cache: pip, cache-dependency-path: requirements.txt }
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements.txt nbformat
       # Includes tests/test_e2e_mock.py: the whole agent loop against a scripted fake model server.
       # Competition dev-task tests stay skipped (the dataset is gated and not in this repo).
       - run: python -m unittest discover -s tests -v
