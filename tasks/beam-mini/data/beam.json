@@ -1,0 +1,11 @@
+{
+  "description": "Simply supported steel beam, original teaching example written for this repository",
+  "span_m": 6.0,
+  "uniform_load_kN_per_m": 10.0,
+  "point_loads": [
+    {"magnitude_kN": 20.0, "position_m": 2.0},
+    {"magnitude_kN": 30.0, "position_m": 4.5}
+  ],
+  "elastic_modulus_GPa": 200.0,
+  "second_moment_of_area_cm4": 8000.0
+}

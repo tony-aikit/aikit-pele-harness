@@ -1,0 +1,11 @@
+# Keys for local runs (--env-file) stay out of git and out of the build.
+*.env
+.env*
+.venv/
+__pycache__/
+*.pyc
+runs/
+# Competition artifacts are generated from the gated dev set and are not published here.
+# To submit your own run, generate them with the official kit and remove this line.
+artifacts/
+pele-run*/

@@ -1,0 +1,14 @@
+name: aikit-v1
+model_api: openai-compatible/gemini-3.5-flash-lite
+model_base_url: https://generativelanguage.googleapis.com/v1beta/openai
+install: >-
+  uv venv --python 3.12 /opt/harness/venv
+  && uv pip install --python /opt/harness/venv/bin/python -r {src}/requirements.txt
+serve: /opt/harness/venv/bin/python {src}/serve.py
+env:
+  VERIFY: "1"
+  MAX_CALLS: "40"
+  VERIFY_EXTRA: "8"
+  REASONING_EFFORT: "medium"
+  MIN_INTERVAL: "8.5"
+  TPM_LIMIT: "120000"
