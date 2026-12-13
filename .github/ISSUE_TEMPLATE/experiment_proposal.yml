@@ -1,0 +1,16 @@
+name: Harness experiment proposal
+description: Propose one change to test against the PELE goal (six-task average, cost <= baseline, $0 spend)
+labels: [experiment]
+body:
+  - type: textarea
+    id: hypothesis
+    attributes: { label: Hypothesis, description: "What changes, and why it should raise the score without raising cost." }
+    validations: { required: true }
+  - type: textarea
+    id: cost
+    attributes: { label: Cost estimate, description: "Extra model calls or tokens per task; must stay within the free tier." }
+    validations: { required: true }
+  - type: textarea
+    id: stop
+    attributes: { label: Stop rule, description: "The result that kills this experiment (for example no gain after n tasks)." }
+    validations: { required: true }

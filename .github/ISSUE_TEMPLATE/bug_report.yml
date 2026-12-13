@@ -1,0 +1,11 @@
+name: Bug report
+description: Something in the harness, the Docker-free runner or the Colab notebook does not work
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes: { label: What happened, description: "Command or notebook cell, and the error. Do not paste API keys." }
+    validations: { required: true }
+  - type: input
+    id: env
+    attributes: { label: Environment, placeholder: "Colab / local, Python version" }

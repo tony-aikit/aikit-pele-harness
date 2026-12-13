@@ -1,0 +1,50 @@
+# Agent Maintainer (read-only, deterministic) for the Kaggle PELE goal.
+# Pattern from AIKitLLC/oss-maintainer-agent's osm-dryrun.yml: dry-run only, scheduled, kill switch,
+# no LLM, no secrets. It reads maintainer/goal.json plus this repo's issues, PRs and CI via the
+# default read-only GITHUB_TOKEN and writes a report to the job summary. It never comments,
+# labels, closes or merges.
+# Stop it: set repository variable MAINTAINER_KILL=true (also 1 or yes) or disable this workflow.
+name: maintainer
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 13 * * *'   # daily 07:17 America/Chicago (13:17 UTC in winter)
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: maintainer
+  cancel-in-progress: false
+
+jobs:
+  report:
+    # Scheduled runs only on the canonical repo and only while the kill switch is off.
+    if: >
+      github.event_name != 'schedule' ||
+      (github.repository == 'tony-aikit/aikit-pele-harness' &&
+       vars.MAINTAINER_KILL != 'true' && vars.MAINTAINER_KILL != 'TRUE' &&
+       vars.MAINTAINER_KILL != '1' && vars.MAINTAINER_KILL != 'yes' && vars.MAINTAINER_KILL != 'YES')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with: { python-version: "3.12" }
+      - name: Maintainer report (read-only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: python tools/maintainer_status.py | tee report.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Fail loudly when the goal file is unreadable
+        if: failure()
+        run: echo "::error::maintainer/goal.json missing or invalid"
+
+# An LLM-driven experiment proposer is intentionally NOT part of this workflow: it would need a
+# GEMINI_API_KEY repository secret, which is an owner decision (Tier B). Experiment proposals are
+# produced by the owner's maintainer routine on the owner's own machine; see MAINTAINER.md.
