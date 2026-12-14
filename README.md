@@ -2,9 +2,10 @@
 
 [![CI](https://github.com/tony-aikit/aikit-pele-harness/actions/workflows/ci.yml/badge.svg)](https://github.com/tony-aikit/aikit-pele-harness/actions/workflows/ci.yml) [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/tony-aikit/aikit-pele-harness/blob/main/notebooks/colab_quickstart.ipynb)
 
-An agent harness for [Physical-Engineering's Last Exam](https://www.kaggle.com/competitions/physical-engineerings-last-exam) (Google · Kaggle), built by **AI Kit LLC**. It is a short tool-calling loop (`bash`, `read_file`, `write_file`) on the sponsor's minimal sample, plus two additions:
+An agent harness for [Physical-Engineering's Last Exam](https://www.kaggle.com/competitions/physical-engineerings-last-exam) (Google · Kaggle), built by **AI Kit LLC**. It is a short tool-calling loop (`bash`, `read_file`, `write_file`) on the sponsor's minimal sample, plus task-local MCP tools and two scoring additions:
 
-- **Result-verification layer** (`verify.py`, MIT): task-agnostic. It reads only the task instruction, finds the deliverable paths it names and, before the agent may finish, checks inside the task folder that each exists, is non-empty and (for zip/xlsx/docx) is a readable archive with the member names the task asks for. Gaps go back to the agent as a short message. A budget checkpoint nudges the agent to write a first complete version if nothing is on disk yet.
+- **Task MCP tools** (`serve.py`): when a task offers local application servers (documents, spreadsheets, email, CAD), the harness lists their tools and puts them in front of the model. Small catalogs are exposed directly as `<server>__<tool>` functions; large catalogs stay behind `mcp_find` and `mcp_call`. A failed MCP server is logged and skipped, not fatal.
+- **Result-verification layer** (`verify.py`, MIT): task-agnostic. It reads only the task instruction, finds the deliverable paths it names and, before the agent may finish, checks inside the task folder that each exists, is non-empty and (for zip/xlsx/docx/pptx) is a readable archive with the member names the task asks for. Office files must also hold their standard OOXML parts. Gaps go back to the agent as a short message. A budget checkpoint nudges the agent to write a first complete version if nothing is on disk yet.
 - **Call budget and free-tier pacing** (`serve.py`): a fixed model-call budget per task and request/token pacing so the harness runs on free API tiers.
 
 It was developed as an entry for the competition ("AI Kit LLC" team). This is a working repo, not a claim of a winning method.
@@ -28,6 +29,12 @@ Model `gemini-3.5-flash-lite` (free tier; **not** a competition model); judge `g
 Reading: the verification layer is cheap (cost proxy −16.6% over 8 tasks) and removes the "nothing written to disk" failure, but on a small free-tier model it does **not** move the score enough. Our own bar was +0.05; the 8-task gain is +0.014. N is small (8 tasks, one run per arm) and noisy. For reference the official starter (Pi on Claude Opus 5.5) scores 0.491 on the 29 dev tasks. Actual spend so far: $0.
 
 The raw trajectories and deliverables are competition data, so only measurements are published (see [`results/README.md`](results/README.md)). To reproduce the loop without Docker, use the Colab notebook below; it runs the bundled original task, not the competition dev tasks.
+
+### Current optimization candidate (not yet measured)
+
+The verified table above was measured before the next changes, so its numbers are unchanged and do not cover them. Evidence from the 8-task runs found two blockers: (1) `VERIFY_EXTRA` could not unlock when the base call cap ended on a tool call or when the 60% checkpoint found a gap — in fact four primary verify-on runs had a gap checkpoint but never received extra calls, and both runs that hit the cap scored 0; (2) the harness never exposed the task's MCP tools, although the [competition kit](https://github.com/google-research/ple) says 12 dev tasks serve project applications over MCP.
+
+This branch makes gap feedback unlock `VERIFY_EXTRA` once (the checkpoint, the call-cap check and the ordinary final check all trigger it) and adds per-task MCP discovery, direct/catalog exposure and call dispatch. It also adds OOXML validity checks for docx/xlsx/pptx. New tests cover both the budget path and the MCP path. A paired dev rerun on the allowed model is still needed before claiming a score; the 8-task mean above is not evidence for these changes.
 
 ## Try it without Docker (Colab or any machine)
 

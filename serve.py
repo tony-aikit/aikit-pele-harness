@@ -12,11 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A minimal harness: one model, three tools, one loop.
+"""An AI Kit harness: one model, container tools, task MCP tools, one loop.
 
-The model gets the task and three tools that act in the task container. Each
-tool call runs there and its result goes back to the model, until the model
-answers without calling a tool. That answer is the final message.
+The model gets the task and tools that act in the task container. Besides the
+built-in bash/read_file/write_file tools, a task can offer its own applications
+through local MCP servers. Those tools are discovered per task and exposed to
+the model directly when the catalog is small, or through mcp_find/mcp_call
+when it is large. Each tool call runs in the task and its result goes back to
+the model, until the model answers without calling a tool. That answer is the
+final message.
 """
 
 import asyncio
@@ -96,7 +100,7 @@ SYSTEM = """You are an expert engineer working on a task in a Linux container wi
 act inside it, and bash starts in {workdir}. Read the task and the files it points to before you start. Compute with \
 code, not by hand. Write each deliverable exactly where and in the format the task asks, then open it again to check \
 it. When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
-results."""
+results.{mcp}"""
 
 
 def tool(name, description, **params):
@@ -138,6 +142,263 @@ TOOLS = [
         content="string",
     ),
 ]
+
+# MCP tools are offered directly up to this many characters of function JSON in
+# one request and at most MAX_TOOLS functions in total (a provider limit).
+DIRECT_MCP_CHARS = int(os.environ.get("DIRECT_MCP_CHARS", "40000"))
+MAX_TOOLS = 128
+
+MCP_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp_find",
+            "description": (
+                "Show the description and parameters of the task's own tools"
+                " that match a query."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": (
+                            "A tool name, or words describing what you need."
+                        ),
+                    }
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp_call",
+            "description": "Run one of the task's own tools.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tool": {
+                        "type": "string",
+                        "description": "The tool's name as listed.",
+                    },
+                    "arguments": {
+                        "type": "object",
+                        "description": "The tool's JSON arguments (default {}).",
+                    },
+                },
+                "required": ["tool"],
+            },
+        },
+    },
+]
+
+MCP_DIRECT = (
+    "\n\nThe task also offers its own tools, exposed as the functions named"
+    " <server>__<tool>. They use the task's documents, spreadsheets, email,"
+    " CAD and other local applications."
+)
+MCP_CATALOG = (
+    "\n\nThe task also offers its own tools, listed below by server. Call"
+    " mcp_find to see a tool's parameters, then mcp_call to run it.\n"
+    "{catalog}"
+)
+
+
+def unique_name(name, taken):
+  """Returns `name` cut to 64 chars, with _2, _3, ... appended if taken."""
+  candidate, n = name[:64], 1
+  while candidate in taken:
+    n += 1
+    candidate = f"{name[:63 - len(str(n))]}_{n}"
+  return candidate
+
+
+class MCPServer(taskbridge.MCPClient):
+  """A task MCP server: handshake, tool discovery, and result formatting."""
+
+  def __init__(self, session, spec):
+    super().__init__(session, str(spec["url"]), client="aikit-harness")
+    self.name = str(spec.get("name") or "mcp")
+    self.tools = []
+
+  async def start(self):
+    """Initializes the MCP session and fetches the server's tool list."""
+    await self.initialize()
+    self.tools = await self.list_tools()
+
+  async def call(self, name, arguments):
+    """Calls tool `name` and returns its content as text.
+
+    Text blocks are joined; resources and links are included as compact JSON;
+    binary content is described rather than embedded in the conversation.
+    """
+    result = await self.call_tool(name, arguments)
+    parts = []
+    content = (
+        result.get("content") if isinstance(result.get("content"), list) else []
+    )
+    for item in content:
+      kind = item.get("type") if isinstance(item, dict) else None
+      if kind == "text":
+        parts.append(str(item.get("text", "")))
+      elif kind == "resource":
+        parts.append(json.dumps(item.get("resource"))[:RESULT_CHARS])
+      elif kind == "resource_link":
+        parts.append(json.dumps(item)[:RESULT_CHARS])
+      else:
+        parts.append(f"[{kind or 'unknown'} content not shown]")
+    if not parts and result.get("structuredContent") is not None:
+      parts.append(json.dumps(result["structuredContent"]))
+    text = "\n".join(parts) or "(no content)"
+    return f"error: {text}" if result.get("isError") else text
+
+
+class MCPGateway:
+  """The task's MCP servers and the tools they expose for one solve session.
+
+  Small catalogs become direct functions named `<server>__<tool>`. Larger ones
+  are kept behind mcp_find/mcp_call so every prompt does not carry hundreds of
+  schemas. The gateway works on one session only; no MCP server state is global.
+  """
+
+  def __init__(self, session):
+    self.session = session
+    self.servers = []
+    self.by_name = {}
+    self.functions = []
+    self.direct = False
+    self.catalog = ""
+    self.mode = "none"
+
+  async def connect(self):
+    """Connects to all task MCP servers and returns a system-prompt section."""
+    for spec in self.session.mcp_servers:
+      if not isinstance(spec, dict):
+        continue
+      url = spec.get("url")
+      if not isinstance(url, str) or not url:
+        continue
+      server = MCPServer(self.session, spec)
+      try:
+        await server.start()
+      except Exception as exc:  # a failed app must not abort the whole task
+        await self.session.log(
+            f"MCP server {server.name} unavailable: {type(exc).__name__}:"
+            f" {str(exc)[:200]}"
+        )
+        continue
+      if not server.tools:
+        await self.session.log(f"MCP server {server.name}: 0 tools")
+        continue
+      self.servers.append(server)
+      names = []
+      for definition in server.tools:
+        original = definition["name"]
+        base = re.sub(r"[^A-Za-z0-9_-]", "_", f"{server.name}__{original}")
+        exposed = unique_name(base, self.by_name)
+        schema = definition.get("inputSchema")
+        schema = dict(schema) if isinstance(schema, dict) else {}
+        schema.pop("$schema", None)
+        if not schema:
+          schema = {"type": "object", "properties": {}}
+        elif "type" not in schema:
+          schema = {"type": "object", **schema}
+        self.by_name[exposed] = (server, definition)
+        names.append(exposed)
+        self.functions.append({
+            "type": "function",
+            "function": {
+                "name": exposed,
+                "description": str(
+                    definition.get("description") or original
+                )[:1024],
+                "parameters": schema,
+            },
+        })
+      self.catalog += f"\n{server.name}: {', '.join(names)}"
+      await self.session.log(
+          f"MCP server {server.name}: {len(server.tools)} tools"
+      )
+    if not self.by_name:
+      return ""
+    if (
+        len(json.dumps(self.functions)) <= DIRECT_MCP_CHARS
+        and len(TOOLS) + len(self.functions) <= MAX_TOOLS
+    ):
+      self.direct = True
+      self.mode = "direct"
+      return MCP_DIRECT
+    self.mode = "catalog"
+    return MCP_CATALOG.format(catalog=self.catalog)
+
+  def tool_specs(self):
+    """Returns the MCP function definitions to add to this task's tool list."""
+    if not self.by_name:
+      return []
+    return self.functions if self.direct else MCP_TOOLS
+
+  def find(self, query):
+    """Returns descriptions and parameter schemas for matching MCP tools."""
+    words = [w for w in re.split(r"[^a-z0-9]+", query.lower()) if w]
+
+    def score(item):
+      name, (_, definition) = item
+      text = f"{name} {definition.get('description') or ''}".lower()
+      return (
+          (query == name) * 100
+          + sum(word in name.lower() for word in words) * 3
+          + sum(word in text for word in words)
+      )
+
+    best = [
+        item
+        for item in sorted(self.by_name.items(), key=score, reverse=True)[:8]
+        if score(item) > 0
+    ]
+    if not best:
+      return (
+          f"no tool matches {query!r}; the available tool names are listed in"
+          " the system prompt"
+      )
+    found = [
+        f"{name}: {str(definition.get('description') or '')[:400]}\n"
+        f"parameters: {json.dumps(definition.get('inputSchema') or {})}"
+        for name, (_, definition) in best
+    ]
+    while len(found) > 1 and len("\n\n".join(found)) > RESULT_CHARS:
+      found.pop()
+    return "\n\n".join(found)
+
+  async def invoke(self, name, args):
+    """Runs a direct MCP tool or mcp_find/mcp_call; returns None if not ours."""
+    if name in self.by_name:
+      server, definition = self.by_name[name]
+      try:
+        return await server.call(definition["name"], args)
+      except Exception as exc:
+        return f"error: MCP tool {name} failed: {type(exc).__name__}: {exc}"
+    if name == "mcp_find":
+      return self.find(str(args.get("query", "")))
+    if name == "mcp_call":
+      target = args.get("tool")
+      if not isinstance(target, str) or target not in self.by_name:
+        return f"error: there is no task tool named {target!r}; use mcp_find"
+      arguments = args.get("arguments") or {}
+      if isinstance(arguments, str):
+        try:
+          arguments = json.loads(arguments)
+        except ValueError as exc:
+          return f"error: the tool arguments are not valid JSON ({exc})"
+      if not isinstance(arguments, dict):
+        return "error: the tool arguments must be a JSON object"
+      server, definition = self.by_name[target]
+      try:
+        return await server.call(definition["name"], arguments)
+      except Exception as exc:
+        return f"error: MCP tool {target} failed: {type(exc).__name__}: {exc}"
+    return None
 
 
 def clip(text):
@@ -190,7 +451,7 @@ def marked(messages):
   return out
 
 
-async def run_tool(session, fn):
+async def run_tool(session, fn, gateway=None):
   """Executes a single tool call in the task container and returns its output.
 
   Rewrites `fn["arguments"]` as canonical JSON (or `"{}"` if invalid) so the
@@ -200,6 +461,7 @@ async def run_tool(session, fn):
   Args:
     session: Active `taskbridge.Session` connected to the task container.
     fn: Function-call dictionary containing `name` and `arguments`.
+    gateway: Optional `MCPGateway` for this task's own MCP tools.
 
   Returns:
     The clipped tool output or error string to send back to the model.
@@ -217,6 +479,10 @@ async def run_tool(session, fn):
         " again"
     )
   try:
+    if gateway is not None:
+      handled = await gateway.invoke(name, args)
+      if handled is not None:
+        return clip(handled)
     if name == "bash":
       result = await session.exec(args["command"])
       return clip(f"exit code {result['exit_code']}\n{result['output']}")
@@ -303,7 +569,7 @@ async def shorten(session, messages):
 
 
 async def solve(session):
-  """Runs the minimal tool-calling loop on `session` until completion.
+  """Runs the tool-calling loop on `session` until completion.
 
   Args:
     session: Active `taskbridge.Session` for the task.
@@ -311,18 +577,45 @@ async def solve(session):
   Returns:
     The final summary message from the model.
   """
+  gateway = MCPGateway(session)
+  mcp_prompt = await gateway.connect()
+  tools = TOOLS + gateway.tool_specs()
   messages = [
-      {"role": "system", "content": SYSTEM.format(workdir=session.workdir)},
+      {"role": "system", "content": SYSTEM.format(
+          workdir=session.workdir, mcp=mcp_prompt)},
       {"role": "user", "content": session.instruction},
   ]
   # head: the start of an answer cut off at the output limit
   nudges, head, waits = 0, "", iter(RETRY_WAITS)
   spec = verify.spec_from_instruction(session.instruction, session.workdir)
   calls, rounds, checkpointed, last_prompt = 0, 0, False, 4000
-  await session.log(f"verify={VERIFY} budget={MAX_CALLS}+{VERIFY_EXTRA if VERIFY else 0} spec={spec}")
+  extra_granted = False  # VERIFY_EXTRA unlocks only after the verifier finds a gap
+  await session.log(
+      f"verify={VERIFY} budget={MAX_CALLS}+{VERIFY_EXTRA if VERIFY else 0}"
+      f" files={len(spec['files'])} dirs={len(spec['dirs'])}"
+      f" mcp_servers={len(session.mcp_servers)} mcp_tools={len(gateway.by_name)}"
+      f" mcp_mode={gateway.mode} spec={spec}"
+  )
   while True:
-    budget = MAX_CALLS + (VERIFY_EXTRA if VERIFY and rounds else 0)
+    budget = MAX_CALLS + (VERIFY_EXTRA if VERIFY and extra_granted else 0)
     if calls >= budget:
+      # The base budget can end on a tool-calling turn, before the usual
+      # after-a-final-answer check. Check the disk here. If a gap exists and
+      # this is the first gap round, unlock VERIFY_EXTRA so the model can act
+      # on the feedback.
+      if VERIFY and not extra_granted and VERIFY_EXTRA > 0:
+        gaps = await verify.check(session, spec)
+        if gaps:
+          rounds += 1
+          extra_granted = True
+          await session.log(f"verify round {rounds}: {gaps}")
+          messages.append({
+              "role": "user",
+              "content": verify.gap_message(
+                  gaps, MAX_CALLS + VERIFY_EXTRA - calls),
+          })
+          continue
+        await session.log("verify at call cap: OK")
       await session.log(f"call budget reached ({calls})")
       return session.final_message
     await pace(last_prompt)
@@ -335,7 +628,7 @@ async def solve(session):
           client.chat.completions.create(
               model=MODEL,
               messages=marked(messages),
-              tools=TOOLS,
+              tools=tools,
               tool_choice="none" if wrap_up else "auto",
               reasoning_effort=EFFORT,
               max_completion_tokens=MAX_OUTPUT_TOKENS,
@@ -377,6 +670,7 @@ async def solve(session):
         gaps = await verify.check(session, spec)
         if gaps:
           rounds += 1
+          extra_granted = True
           await session.log(f"verify round {rounds}: {gaps}")
           if message.content:
             messages.append(turn)
@@ -403,7 +697,7 @@ async def solve(session):
       await session.log(
           f"{call['function']['name']} {call['function']['arguments'][:200]}"
       )
-      content = await run_tool(session, call["function"])
+      content = await run_tool(session, call["function"], gateway)
       messages.append(
           {"role": "tool", "tool_call_id": call["id"], "content": content}
       )
@@ -418,6 +712,7 @@ async def solve(session):
       if gaps:
         await session.log(f"verify checkpoint: {gaps}")
         messages.append({"role": "user", "content": verify.checkpoint_message(gaps, calls, MAX_CALLS)})
+        extra_granted = True  # the gap is actionable: unlock the verification calls
 
 
 if __name__ == "__main__":

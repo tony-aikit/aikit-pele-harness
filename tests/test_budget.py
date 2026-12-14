@@ -1,0 +1,143 @@
+# SPDX-License-Identifier: MIT
+# Copyright (c) 2026 AI Kit LLC
+"""Verification-budget tests: gap feedback must be able to unlock extra calls."""
+import json
+import os
+import tempfile
+import unittest
+from types import SimpleNamespace
+from unittest import mock
+
+os.environ.setdefault("MODEL_NAME", "test-model")
+os.environ.setdefault("OPENAI_API_KEY", "not-a-real-key")
+
+import serve  # noqa: E402
+from local_session import LocalSession  # noqa: E402
+
+
+def tool_call(command="true", call_id="call_1"):
+  return {
+      "id": call_id,
+      "type": "function",
+      "function": {
+          "name": "bash",
+          "arguments": json.dumps({"command": command}),
+      },
+  }
+
+
+class FakeMessage:
+  def __init__(self, content=None, tool_calls=None):
+    self.content = content
+    self.tool_calls = tool_calls
+
+  def model_dump(self, exclude_none=True):
+    out = {"role": "assistant"}
+    if self.content is not None:
+      out["content"] = self.content
+    if self.tool_calls:
+      out["tool_calls"] = self.tool_calls
+    return out
+
+
+class ScriptedCompletions:
+  def __init__(self, script):
+    self.script = list(script)
+    self.requests = []
+
+  async def create(self, **kwargs):
+    # The loop mutates its message list in place; keep the request as sent.
+    sent = dict(kwargs)
+    sent["messages"] = [dict(message) for message in kwargs["messages"]]
+    self.requests.append(sent)
+    if not self.script:
+      raise AssertionError("the loop made more model requests than scripted")
+    message = self.script.pop(0)
+    finish = "tool_calls" if message.tool_calls else "stop"
+    return SimpleNamespace(
+        usage=None,
+        choices=[SimpleNamespace(message=message, finish_reason=finish)],
+    )
+
+
+class VerificationBudgetTests(unittest.IsolatedAsyncioTestCase):
+
+  async def run_script(self, script, checks, calls, extra=8):
+    workdir = tempfile.mkdtemp(prefix="aikit-budget-")
+    session = LocalSession(
+        "Write `output/report.md` with the result.",
+        workdir, timeout_sec=1200, quiet=True,
+    )
+    completions = ScriptedCompletions(script)
+    fake_client = SimpleNamespace(
+        chat=SimpleNamespace(completions=completions))
+    old = (
+        serve.client, serve.VERIFY, serve.MAX_CALLS, serve.VERIFY_EXTRA,
+        serve.VERIFY_ROUNDS, serve.MIN_INTERVAL, serve.TPM_LIMIT,
+    )
+    serve.client = fake_client
+    serve.VERIFY = True
+    serve.MAX_CALLS = calls
+    serve.VERIFY_EXTRA = extra
+    serve.VERIFY_ROUNDS = 3
+    serve.MIN_INTERVAL = 0
+    serve.TPM_LIMIT = 10 ** 9
+    serve._sent.clear()
+    try:
+      with mock.patch.object(
+          serve.verify, "check", new=mock.AsyncMock(side_effect=checks)
+      ) as check:
+        result = await serve.solve(session)
+    finally:
+      (serve.client, serve.VERIFY, serve.MAX_CALLS, serve.VERIFY_EXTRA,
+       serve.VERIFY_ROUNDS, serve.MIN_INTERVAL, serve.TPM_LIMIT) = old
+    return result, completions.requests, check, session
+
+  async def test_cap_after_tool_turn_checks_unlocks_extra_and_finishes(self):
+    script = [
+        FakeMessage(tool_calls=[tool_call("true", "call_1")]),
+        FakeMessage(tool_calls=[tool_call("true", "call_2")]),
+        FakeMessage(content="All delivered."),
+    ]
+    checks = [
+        [],  # checkpoint at call 1: clean
+        ["`output/report.md` does not exist"],  # cap at call 2: gap
+        [],  # after the extra call: clean
+    ]
+    result, requests, check, session = await self.run_script(
+        script, checks, calls=2)
+    self.assertEqual(result, "All delivered.")
+    self.assertEqual(len(requests), 3)
+    self.assertEqual(check.await_count, 3)
+    follow_up = requests[2]["messages"][-1]
+    self.assertEqual(follow_up["role"], "user")
+    self.assertIn("Result check before finishing", follow_up["content"])
+    # The first checkpoint found no gap; the cap check must still grant the
+    # extra budget the model just used.
+    logs = "\n".join(text for kind, text in session.events if kind == "log")
+    self.assertIn("verify round 1", logs)
+
+  async def test_checkpoint_gap_unlocks_the_extra_budget_before_the_cap(self):
+    script = [
+        FakeMessage(tool_calls=[tool_call("true", "call_1")]),
+        FakeMessage(tool_calls=[tool_call("true", "call_2")]),
+        FakeMessage(tool_calls=[tool_call("true", "call_3")]),
+        FakeMessage(tool_calls=[tool_call("true", "call_4")]),
+        FakeMessage(content="Fixed and delivered."),
+    ]
+    checks = [
+        ["`output/report.md` is empty"],  # checkpoint after call 2
+        [],  # final check after call 5
+    ]
+    result, requests, check, _ = await self.run_script(
+        script, checks, calls=4, extra=3)
+    self.assertEqual(result, "Fixed and delivered.")
+    self.assertEqual(len(requests), 5)
+    self.assertEqual(check.await_count, 2)
+    checkpoint_msg = requests[2]["messages"][-1]
+    self.assertEqual(checkpoint_msg["role"], "user")
+    self.assertIn("Budget checkpoint", checkpoint_msg["content"])
+
+
+if __name__ == "__main__":
+  unittest.main()
