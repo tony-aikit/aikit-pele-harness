@@ -1,0 +1,38 @@
+{
+ "run_id": "v2c-fire-test-validation-memo",
+ "source_dir": "runs/v2c-fire-test-validation-memo",
+ "arm": "v2c",
+ "submission": "aikit-v2-content",
+ "task": "fire-test-validation-memo",
+ "measured": true,
+ "score": 0.951923,
+ "status": "ok",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-09T02:41:18Z",
+ "finished_ct": "2026-12-08 20:41 CT",
+ "wall_seconds": 868,
+ "tokens": {
+  "input": 1135637,
+  "cache": 968838,
+  "output": 16537
+ },
+ "cost_proxy_usd": 0.2598,
+ "harness_commit": "0528861",
+ "harness_dirty": false,
+ "started_ct": null,
+ "trajectory_steps": 37,
+ "stop_condition": "serve stop condition: done",
+ "harness_events": {
+  "verify_enabled": true,
+  "call_budget": "40+8",
+  "tool_calls": {
+   "bash": 19,
+   "write_file": 14
+  },
+  "verify_checkpoint": 1,
+  "verify_rounds": 0,
+  "call_budget_reached": false,
+  "stop": null
+ }
+}

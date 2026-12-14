@@ -1,0 +1,29 @@
+{
+ "run_id": "_envfail-1213__b0-seismic-diaphragm-shear",
+ "source_dir": "runs/_envfail-1213/b0-seismic-diaphragm-shear",
+ "arm": "b0",
+ "submission": "aikit-b0",
+ "task": "seismic-diaphragm-shear",
+ "measured": false,
+ "score": null,
+ "status": "unmeasured: harness exited before model output (environment)",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-13T14:33:30Z",
+ "finished_ct": "2026-12-13 08:33 CT",
+ "wall_seconds": 123,
+ "tokens": null,
+ "cost_proxy_usd": null,
+ "harness_commit": "36e4412",
+ "harness_dirty": false,
+ "started_ct": null,
+ "harness_events": {
+  "verify_enabled": null,
+  "call_budget": null,
+  "tool_calls": {},
+  "verify_checkpoint": 0,
+  "verify_rounds": 0,
+  "call_budget_reached": false,
+  "stop": null
+ }
+}

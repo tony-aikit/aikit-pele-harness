@@ -1,0 +1,38 @@
+{
+ "run_id": "b0-foundation-strategy-n2",
+ "source_dir": "runs/b0-foundation-strategy-n2",
+ "arm": "b0",
+ "submission": "aikit-b0",
+ "task": "foundation-strategy",
+ "measured": true,
+ "score": 0.0,
+ "status": "ok",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-09T15:07:24Z",
+ "finished_ct": "2026-12-09 09:07 CT",
+ "wall_seconds": 1300,
+ "tokens": {
+  "input": 1605861,
+  "cache": 1360111,
+  "output": 6034
+ },
+ "cost_proxy_usd": 0.3089,
+ "harness_commit": "36e4412",
+ "harness_dirty": false,
+ "started_ct": null,
+ "trajectory_steps": 41,
+ "stop_condition": "serve stop condition: done",
+ "harness_events": {
+  "verify_enabled": false,
+  "call_budget": "40+0",
+  "tool_calls": {
+   "bash": 39,
+   "read_file": 1
+  },
+  "verify_checkpoint": 0,
+  "verify_rounds": 0,
+  "call_budget_reached": true,
+  "stop": null
+ }
+}

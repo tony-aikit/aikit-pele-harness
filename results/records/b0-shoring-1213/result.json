@@ -1,0 +1,38 @@
+{
+ "run_id": "b0-shoring-1213",
+ "source_dir": "runs/b0-shoring-1213",
+ "arm": "b0",
+ "submission": "aikit-b0",
+ "task": "shoring-design-verification",
+ "measured": true,
+ "score": 1.0,
+ "status": "ok",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-14T03:03:46Z",
+ "finished_ct": "2026-12-13 21:03 CT",
+ "wall_seconds": 814,
+ "tokens": {
+  "input": 1149279,
+  "cache": 907171,
+  "output": 20458
+ },
+ "cost_proxy_usd": 0.3263,
+ "harness_commit": "36e4412",
+ "harness_dirty": false,
+ "started_ct": "2026-12-13 20:41 CT",
+ "trajectory_steps": 32,
+ "stop_condition": "serve stop condition: done",
+ "harness_events": {
+  "verify_enabled": false,
+  "call_budget": "40+0",
+  "tool_calls": {
+   "bash": 28,
+   "write_file": 2
+  },
+  "verify_checkpoint": 0,
+  "verify_rounds": 0,
+  "call_budget_reached": false,
+  "stop": null
+ }
+}

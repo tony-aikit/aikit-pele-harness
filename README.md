@@ -11,18 +11,23 @@ It was developed as an entry for the competition ("AI Kit LLC" team). This is a 
 
 ## Results so far (verified, dev subset, one run per arm)
 
-Model `gemini-3.5-flash-lite` (free tier; **not** a competition model); judge `gemini-3.1-flash-lite` (**not** the official Claude Opus 5.5 judge). Baseline = same loop without verification, same call budget.
+Model `gemini-3.5-flash-lite` (free tier; **not** a competition model); judge `gemini-3.1-flash-lite` (**not** the official Claude Opus 5.5 judge). Baseline = same loop without verification, same call budget. Per-task data, tokens, timings and sanitized run records: [`results/`](results/).
 
-| | baseline | harness (verify on) |
-|---|---|---|
-| Mean score over 6 dev tasks | 0.220 | 0.223 (Δ +0.003) |
-| seismic-diaphragm-shear | 0.170 | 0.182 |
-| Cost proxy (list price, 6 tasks) | $1.245 | $1.133 (−9%) |
-| footing-settlement-verification (added 2026-12-13) | 0.177 | 0.274 |
-| **Mean score over 7 dev tasks** | **0.214** | **0.230 (Δ +0.016)** |
-| Cost proxy (list price, 7 tasks) | $1.421 | $1.310 (−7.8%) |
+| # | task | baseline | harness (verify on) | Δ | cost proxy baseline / harness |
+|---|---|---|---|---|---|
+| 1 | fire-test-validation-memo | 1.000 | 0.971 | −0.029 | $0.18 / $0.15 |
+| 2 | landscape-sheet-revision | 0.078 | 0.078 | 0.000 | $0.09 / $0.09 |
+| 3 | data-hall-mep-routing | 0.000 | 0.000 | 0.000 | $0.23 / $0.22 |
+| 4 | wind-diaphragm-shear | 0.070 | 0.033 | −0.037 | $0.26 / $0.22 |
+| 5 | foundation-strategy | 0.000 | 0.072 | +0.072 | $0.23 / $0.24 |
+| 6 | seismic-diaphragm-shear | 0.170 | 0.182 | +0.012 | $0.25 / $0.21 |
+| 7 | footing-settlement-verification | 0.177 | 0.274 | +0.097 | $0.18 / $0.18 |
+| 8 | shoring-design-verification (2026-12-13) | 1.000 | 1.000 | 0.000 | $0.33 / $0.15 (−55%) |
+| | **Mean over 8 dev tasks** | **0.312** | **0.326** | **+0.014** | **$1.75 / $1.46 (−16.6%)** |
 
-Reading: the verification layer is cheap and removes the "nothing written to disk" failure, but on a small free-tier model it does **not** move the score enough (our own bar was +0.05; the 7-task gain is +0.016). Samples are n=1 per task and noisy. For reference the official starter (Pi on Claude Opus 5.5) scores 0.491 on the 29 dev tasks. Actual spend so far: $0.
+Reading: the verification layer is cheap (cost proxy −16.6% over 8 tasks) and removes the "nothing written to disk" failure, but on a small free-tier model it does **not** move the score enough. Our own bar was +0.05; the 8-task gain is +0.014. N is small (8 tasks, one run per arm) and noisy. For reference the official starter (Pi on Claude Opus 5.5) scores 0.491 on the 29 dev tasks. Actual spend so far: $0.
+
+The raw trajectories and deliverables are competition data, so only measurements are published (see [`results/README.md`](results/README.md)). To reproduce the loop without Docker, use the Colab notebook below; it runs the bundled original task, not the competition dev tasks.
 
 ## Try it without Docker (Colab or any machine)
 
@@ -66,6 +71,7 @@ CI (`.github/workflows/ci.yml`) runs lint, unit tests including a mocked end-to-
 | `notebooks/colab_quickstart.ipynb` | Colab quickstart |
 | `tools/`, `maintainer/`, `.github/` | Notebook checker, maintainer report and goal file, CI |
 | `tests/` | Offline unit tests (`python -m unittest discover -s tests`) |
+| `results/` | Verified per-task results, summary and sanitized run records (measurements only) |
 
 ## License and attribution
 
