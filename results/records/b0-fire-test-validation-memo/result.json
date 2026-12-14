@@ -1,0 +1,38 @@
+{
+ "run_id": "b0-fire-test-validation-memo",
+ "source_dir": "runs/b0-fire-test-validation-memo",
+ "arm": "b0",
+ "submission": "aikit-b0",
+ "task": "fire-test-validation-memo",
+ "measured": true,
+ "score": 1.0,
+ "status": "ok",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-02T19:49:12Z",
+ "finished_ct": "2026-12-02 13:49 CT",
+ "wall_seconds": 627,
+ "tokens": {
+  "input": 930020,
+  "cache": 823404,
+  "output": 10788
+ },
+ "cost_proxy_usd": 0.1822,
+ "harness_commit": "36e4412",
+ "harness_dirty": false,
+ "started_ct": "2026-12-02 13:38 CT",
+ "trajectory_steps": 28,
+ "stop_condition": "serve stop condition: done",
+ "harness_events": {
+  "verify_enabled": false,
+  "call_budget": "40+0",
+  "tool_calls": {
+   "bash": 24,
+   "write_file": 2
+  },
+  "verify_checkpoint": 0,
+  "verify_rounds": 0,
+  "call_budget_reached": false,
+  "stop": null
+ }
+}

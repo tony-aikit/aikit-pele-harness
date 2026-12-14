@@ -1,0 +1,37 @@
+{
+ "run_id": "v1-landscape-sheet-revision",
+ "source_dir": "runs/v1-landscape-sheet-revision",
+ "arm": "v1",
+ "submission": "aikit-v1",
+ "task": "landscape-sheet-revision",
+ "measured": true,
+ "score": 0.077922,
+ "status": "ok",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-02T19:53:49Z",
+ "finished_ct": "2026-12-02 13:53 CT",
+ "wall_seconds": 237,
+ "tokens": {
+  "input": 353337,
+  "cache": 287341,
+  "output": 6114
+ },
+ "cost_proxy_usd": 0.094,
+ "harness_commit": "935faf8",
+ "harness_dirty": false,
+ "started_ct": "2026-12-02 13:49 CT",
+ "trajectory_steps": 18,
+ "stop_condition": "serve stop condition: done",
+ "harness_events": {
+  "verify_enabled": true,
+  "call_budget": "40+8",
+  "tool_calls": {
+   "bash": 15
+  },
+  "verify_checkpoint": 0,
+  "verify_rounds": 0,
+  "call_budget_reached": false,
+  "stop": null
+ }
+}

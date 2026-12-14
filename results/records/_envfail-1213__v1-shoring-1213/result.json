@@ -1,0 +1,21 @@
+{
+ "run_id": "_envfail-1213__v1-shoring-1213",
+ "source_dir": "runs/_envfail-1213/v1-shoring-1213",
+ "arm": "v1",
+ "submission": "aikit-v1",
+ "task": "shoring-design-verification",
+ "measured": false,
+ "score": null,
+ "status": "unmeasured: task image did not build (environment)",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-14T02:25:47Z",
+ "finished_ct": "2026-12-13 20:25 CT",
+ "wall_seconds": null,
+ "tokens": null,
+ "cost_proxy_usd": null,
+ "harness_commit": "e3ce8af",
+ "harness_dirty": false,
+ "started_ct": "2026-12-13 20:25 CT",
+ "harness_events": null
+}

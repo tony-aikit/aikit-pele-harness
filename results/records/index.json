@@ -1,0 +1,299 @@
+[
+ {
+  "run_id": "b0-data-hall-mep-routing",
+  "arm": "b0",
+  "task": "data-hall-mep-routing",
+  "measured": true,
+  "score": 0.0,
+  "status": "ok",
+  "finished_ct": "2026-12-07 17:14 CT"
+ },
+ {
+  "run_id": "b0-fire-test-validation-memo",
+  "arm": "b0",
+  "task": "fire-test-validation-memo",
+  "measured": true,
+  "score": 1.0,
+  "status": "ok",
+  "finished_ct": "2026-12-02 13:49 CT"
+ },
+ {
+  "run_id": "b0-footing-retry",
+  "arm": "b0",
+  "task": "footing-settlement-verification",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: task image did not build (environment)",
+  "finished_ct": "2026-12-13 10:36 CT"
+ },
+ {
+  "run_id": "b0-footing-serial2",
+  "arm": "b0",
+  "task": "footing-settlement-verification",
+  "measured": true,
+  "score": 0.177419,
+  "status": "ok",
+  "finished_ct": "2026-12-13 11:06 CT"
+ },
+ {
+  "run_id": "b0-footing-settlement-verification",
+  "arm": "b0",
+  "task": "footing-settlement-verification",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: task image did not build (environment)",
+  "finished_ct": "2026-12-13 09:13 CT"
+ },
+ {
+  "run_id": "b0-foundation-strategy-n2",
+  "arm": "b0",
+  "task": "foundation-strategy",
+  "measured": true,
+  "score": 0.0,
+  "status": "ok",
+  "finished_ct": "2026-12-09 09:07 CT"
+ },
+ {
+  "run_id": "b0-foundation-strategy",
+  "arm": "b0",
+  "task": "foundation-strategy",
+  "measured": true,
+  "score": 0.0,
+  "status": "ok",
+  "finished_ct": "2026-12-02 14:35 CT"
+ },
+ {
+  "run_id": "b0-landscape-sheet-revision",
+  "arm": "b0",
+  "task": "landscape-sheet-revision",
+  "measured": true,
+  "score": 0.077922,
+  "status": "ok",
+  "finished_ct": "2026-12-02 13:54 CT"
+ },
+ {
+  "run_id": "b0-seismic-diaphragm-shear",
+  "arm": "b0",
+  "task": "seismic-diaphragm-shear",
+  "measured": true,
+  "score": 0.169748,
+  "status": "ok",
+  "finished_ct": "2026-12-13 08:56 CT"
+ },
+ {
+  "run_id": "b0-shoring-1213",
+  "arm": "b0",
+  "task": "shoring-design-verification",
+  "measured": true,
+  "score": 1.0,
+  "status": "ok",
+  "finished_ct": "2026-12-13 21:03 CT"
+ },
+ {
+  "run_id": "b0-wind-diaphragm-shear",
+  "arm": "b0",
+  "task": "wind-diaphragm-shear",
+  "measured": true,
+  "score": 0.069841,
+  "status": "ok",
+  "finished_ct": "2026-12-07 17:17 CT"
+ },
+ {
+  "run_id": "v1-data-hall-mep-routing",
+  "arm": "v1",
+  "task": "data-hall-mep-routing",
+  "measured": true,
+  "score": 0.0,
+  "status": "ok",
+  "finished_ct": "2026-12-02 14:08 CT"
+ },
+ {
+  "run_id": "v1-fire-test-validation-memo",
+  "arm": "v1",
+  "task": "fire-test-validation-memo",
+  "measured": true,
+  "score": 0.971154,
+  "status": "ok",
+  "finished_ct": "2026-12-02 13:45 CT"
+ },
+ {
+  "run_id": "v1-footing-retry",
+  "arm": "v1",
+  "task": "footing-settlement-verification",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: evaluator failed (environment)",
+  "finished_ct": "2026-12-13 10:48 CT"
+ },
+ {
+  "run_id": "v1-footing-serial2",
+  "arm": "v1",
+  "task": "footing-settlement-verification",
+  "measured": true,
+  "score": 0.274194,
+  "status": "ok",
+  "finished_ct": "2026-12-13 11:15 CT"
+ },
+ {
+  "run_id": "v1-footing-settlement-verification",
+  "arm": "v1",
+  "task": "footing-settlement-verification",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: task image did not build (environment)",
+  "finished_ct": "2026-12-13 09:15 CT"
+ },
+ {
+  "run_id": "v1-foundation-strategy-n2",
+  "arm": "v1",
+  "task": "foundation-strategy",
+  "measured": true,
+  "score": 0.10625,
+  "status": "ok; graded again from its deliverables",
+  "finished_ct": "2026-12-08 20:21 CT"
+ },
+ {
+  "run_id": "v1-foundation-strategy",
+  "arm": "v1",
+  "task": "foundation-strategy",
+  "measured": true,
+  "score": 0.071875,
+  "status": "ok",
+  "finished_ct": "2026-12-02 14:28 CT"
+ },
+ {
+  "run_id": "v1-landscape-sheet-revision",
+  "arm": "v1",
+  "task": "landscape-sheet-revision",
+  "measured": true,
+  "score": 0.077922,
+  "status": "ok",
+  "finished_ct": "2026-12-02 13:53 CT"
+ },
+ {
+  "run_id": "v1-seismic-diaphragm-shear",
+  "arm": "v1",
+  "task": "seismic-diaphragm-shear",
+  "measured": true,
+  "score": 0.181513,
+  "status": "ok",
+  "finished_ct": "2026-12-13 08:53 CT"
+ },
+ {
+  "run_id": "v1-shoring-1213",
+  "arm": "v1",
+  "task": "shoring-design-verification",
+  "measured": true,
+  "score": 1.0,
+  "status": "ok",
+  "finished_ct": "2026-12-13 21:15 CT"
+ },
+ {
+  "run_id": "v1-wind-diaphragm-shear-n2",
+  "arm": "v1",
+  "task": "wind-diaphragm-shear",
+  "measured": true,
+  "score": 0.063492,
+  "status": "ok",
+  "finished_ct": "2026-12-07 20:45 CT"
+ },
+ {
+  "run_id": "v1-wind-diaphragm-shear",
+  "arm": "v1",
+  "task": "wind-diaphragm-shear",
+  "measured": true,
+  "score": 0.033333,
+  "status": "ok",
+  "finished_ct": "2026-12-07 17:30 CT"
+ },
+ {
+  "run_id": "v2c-fire-test-validation-memo",
+  "arm": "v2c",
+  "task": "fire-test-validation-memo",
+  "measured": true,
+  "score": 0.951923,
+  "status": "ok",
+  "finished_ct": "2026-12-08 20:41 CT"
+ },
+ {
+  "run_id": "v2c-n2__wind-diaphragm-shear",
+  "arm": "v2c",
+  "task": "wind-diaphragm-shear",
+  "measured": true,
+  "score": 0.014286,
+  "status": "ok",
+  "finished_ct": "2026-12-09 08:41 CT"
+ },
+ {
+  "run_id": "v2c-n2__fire-test-validation-memo",
+  "arm": "v2c",
+  "task": "fire-test-validation-memo",
+  "measured": true,
+  "score": 1.0,
+  "status": "ok",
+  "finished_ct": "2026-12-09 08:41 CT"
+ },
+ {
+  "run_id": "v2c-wind-diaphragm-shear",
+  "arm": "v2c",
+  "task": "wind-diaphragm-shear",
+  "measured": true,
+  "score": 0.053968,
+  "status": "ok",
+  "finished_ct": "2026-12-08 20:42 CT"
+ },
+ {
+  "run_id": "_envfail-1213__b0-footing-retry-dockerdead",
+  "arm": "b0",
+  "task": "footing-settlement-verification",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: task image did not build (environment)",
+  "finished_ct": "2026-12-13 10:26 CT"
+ },
+ {
+  "run_id": "_envfail-1213__b0-seismic-diaphragm-shear",
+  "arm": "b0",
+  "task": "seismic-diaphragm-shear",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: harness exited before model output (environment)",
+  "finished_ct": "2026-12-13 08:33 CT"
+ },
+ {
+  "run_id": "_envfail-1213__b0-shoring-1213-killed",
+  "arm": "b0",
+  "task": "shoring-design-verification",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: run interrupted",
+  "finished_ct": "2026-12-13 20:40 CT"
+ },
+ {
+  "run_id": "_envfail-1213__b0-shoring-1213",
+  "arm": "b0",
+  "task": "shoring-design-verification",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: task image did not build (environment)",
+  "finished_ct": "2026-12-13 20:25 CT"
+ },
+ {
+  "run_id": "_envfail-1213__v1-seismic-diaphragm-shear",
+  "arm": "v1",
+  "task": "seismic-diaphragm-shear",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: harness exited before model output (environment)",
+  "finished_ct": "2026-12-13 08:33 CT"
+ },
+ {
+  "run_id": "_envfail-1213__v1-shoring-1213",
+  "arm": "v1",
+  "task": "shoring-design-verification",
+  "measured": false,
+  "score": null,
+  "status": "unmeasured: task image did not build (environment)",
+  "finished_ct": "2026-12-13 20:25 CT"
+ }
+]

@@ -1,0 +1,39 @@
+{
+ "run_id": "b0-data-hall-mep-routing",
+ "source_dir": "runs/b0-data-hall-mep-routing",
+ "arm": "b0",
+ "submission": "aikit-b0",
+ "task": "data-hall-mep-routing",
+ "measured": true,
+ "score": 0.0,
+ "status": "ok",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-07T23:14:41Z",
+ "finished_ct": "2026-12-07 17:14 CT",
+ "wall_seconds": 740,
+ "tokens": {
+  "input": 933003,
+  "cache": 791150,
+  "output": 17988
+ },
+ "cost_proxy_usd": 0.2332,
+ "harness_commit": "36e4412",
+ "harness_dirty": false,
+ "started_ct": null,
+ "trajectory_steps": 41,
+ "stop_condition": "serve stop condition: done",
+ "harness_events": {
+  "verify_enabled": false,
+  "call_budget": "40+0",
+  "tool_calls": {
+   "bash": 37,
+   "read_file": 1,
+   "write_file": 2
+  },
+  "verify_checkpoint": 0,
+  "verify_rounds": 0,
+  "call_budget_reached": true,
+  "stop": null
+ }
+}

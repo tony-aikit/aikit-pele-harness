@@ -1,0 +1,39 @@
+{
+ "run_id": "v1-seismic-diaphragm-shear",
+ "source_dir": "runs/v1-seismic-diaphragm-shear",
+ "arm": "v1",
+ "submission": "aikit-v1",
+ "task": "seismic-diaphragm-shear",
+ "measured": true,
+ "score": 0.181513,
+ "status": "ok",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-13T14:53:38Z",
+ "finished_ct": "2026-12-13 08:53 CT",
+ "wall_seconds": 772,
+ "tokens": {
+  "input": 995940,
+  "cache": 876026,
+  "output": 14548
+ },
+ "cost_proxy_usd": 0.2102,
+ "harness_commit": "e3ce8af",
+ "harness_dirty": false,
+ "started_ct": "2026-12-13 08:40 CT",
+ "trajectory_steps": 32,
+ "stop_condition": "serve stop condition: done",
+ "harness_events": {
+  "verify_enabled": true,
+  "call_budget": "40+8",
+  "tool_calls": {
+   "bash": 26,
+   "read_file": 1,
+   "write_file": 1
+  },
+  "verify_checkpoint": 1,
+  "verify_rounds": 0,
+  "call_budget_reached": false,
+  "stop": null
+ }
+}
