@@ -103,13 +103,14 @@ it. When you are done, reply without calling a tool: a short summary of each del
 results.{mcp}"""
 
 
-def tool(name, description, **params):
+def tool(name, description, required=None, **params):
   """Builds an OpenAI function-tool definition dictionary.
 
   Args:
     name: Tool function name.
     description: Human-readable tool description.
-    **params: Parameter names mapped to their JSON Schema type strings.
+    required: Parameter names the model must provide; defaults to all.
+    **params: Parameter names mapped to JSON Schema type strings or schemas.
 
   Returns:
     An OpenAI function-tool specification dictionary.
@@ -121,8 +122,11 @@ def tool(name, description, **params):
           "description": description,
           "parameters": {
               "type": "object",
-              "properties": {k: {"type": v} for k, v in params.items()},
-              "required": list(params),
+              "properties": {
+                  k: (v if isinstance(v, dict) else {"type": v})
+                  for k, v in params.items()
+              },
+              "required": list(params) if required is None else required,
           },
       },
   }
@@ -132,14 +136,42 @@ TOOLS = [
     tool(
         "bash",
         "Run a bash command (120 s limit) and return its exit code and output.",
+        required=["command"],
         command="string",
+        timeout_sec={
+            "type": "integer",
+            "description": (
+                "Stop the command after this many seconds (default 120)."
+            ),
+        },
     ),
-    tool("read_file", "Read a text file.", path="string"),
+    tool(
+        "read_file",
+        "Read a text file from the task container.",
+        required=["path"],
+        path="string",
+    ),
     tool(
         "write_file",
-        "Create or overwrite a file; parent folders are created.",
+        "Create or overwrite a file; parent folders are created. Use"
+        " append=true to add a large file in parts.",
+        required=["path", "content"],
         path="string",
         content="string",
+        append={
+            "type": "boolean",
+            "description": "Add to the end of the file instead of overwriting.",
+        },
+    ),
+    tool(
+        "edit_file",
+        "Replace exact text in a file. old_text must occur exactly once unless"
+        " replace_all is true.",
+        required=["path", "old_text", "new_text"],
+        path="string",
+        old_text="string",
+        new_text="string",
+        replace_all={"type": "boolean"},
     ),
 ]
 
@@ -521,20 +553,56 @@ async def run_tool(session, fn, gateway=None):
       if handled is not None:
         return clip(handled)
     if name == "bash":
-      result = await session.exec(args["command"])
-      return clip(f"exit code {result['exit_code']}\n{result['output']}")
-    if name == "read_file":
+      timeout = args.get("timeout_sec", 120)
+      if timeout is None:
+        timeout = 120
+      try:
+        timeout = int(timeout)
+      except (TypeError, ValueError):
+        return "error: timeout_sec must be an integer"
+      if timeout < 1:
+        return "error: timeout_sec must be at least 1"
+      left = session.time_left()
+      if left is not None:
+        timeout = min(timeout, max(1, int(left - WRAP_UP_SEC)))
+      result = await session.exec(args["command"], timeout_sec=timeout)
+      timed_out = " (timed out)" if result.get("timed_out") else ""
       return clip(
-          (await session.read_file(args["path"])).decode("utf-8", "replace")
+          f"exit code {result['exit_code']}{timed_out}\n{result['output']}"
       )
+    if name == "read_file":
+      data = await session.read_file(args["path"])
+      if b"\0" in data[:8192]:
+        return (
+            f"{args['path']} is a binary file ({len(data)} bytes);"
+            " inspect it with bash (python3, unzip -l, ...)"
+        )
+      return clip(data.decode("utf-8", "replace") or "(empty file)")
     if name == "write_file":
+      append = bool(args.get("append", False))
       return (
-          f"wrote {await session.write_file(args['path'], args['content'])}"
+          f"wrote {await session.write_file(args['path'], args['content'], append)}"
           f" bytes to {args['path']}"
       )
+    if name == "edit_file":
+      path, old_text, new_text = args["path"], args["old_text"], args["new_text"]
+      text = (await session.read_file(path)).decode("utf-8")
+      count = text.count(old_text) if old_text else 0
+      if count == 0:
+        return f"error: old_text was not found in {path}"
+      if count > 1 and not args.get("replace_all"):
+        return (
+            f"error: old_text occurs {count} times in {path}; add context to"
+            " make it unique, or set replace_all"
+        )
+      await session.write_file(
+          path,
+          text.replace(old_text, new_text, -1 if args.get("replace_all") else 1),
+      )
+      return f"replaced {count if args.get('replace_all') else 1} occurrence(s) in {path}"
     return f"error: there is no tool named {name}"
   # ValueError: content with an unpaired surrogate
-  except (taskbridge.TaskError, KeyError, ValueError) as exc:
+  except (taskbridge.TaskError, KeyError, TypeError, ValueError) as exc:
     return f"error: {type(exc).__name__}: {exc}"
 
 
@@ -657,9 +725,15 @@ async def solve(session):
       return session.final_message
     await pace(last_prompt)
     left = session.time_left()  # None when the task has no time limit
+    if left is not None and left <= 0:
+      await session.log("time limit reached before the next model call")
+      return session.final_message
     wrap_up = left is not None and left < WRAP_UP_SEC
     if wrap_up and messages[-1:] != [WRAP_UP]:  # asked once, also on a retry
       messages.append(dict(WRAP_UP))
+    timeout = None
+    if left is not None:
+      timeout = max(0.05, left) if wrap_up else max(1.0, left - WRAP_UP_SEC)
     try:  # a call still running when the wrap-up starts is stopped
       reply = await asyncio.wait_for(
           client.chat.completions.create(
@@ -670,9 +744,12 @@ async def solve(session):
               reasoning_effort=EFFORT,
               max_completion_tokens=MAX_OUTPUT_TOKENS,
           ),
-          None if left is None or wrap_up else left - WRAP_UP_SEC,
+          timeout,
       )
     except asyncio.TimeoutError:
+      if wrap_up:
+        await session.log("wrap-up model call timed out")
+        return session.final_message
       continue
     except openai.APIError as exc:
       # Some providers reject a complex MCP JSON Schema in a function

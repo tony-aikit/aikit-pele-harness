@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 AI Kit LLC
 """Verification-budget tests: gap feedback must be able to unlock extra calls."""
+import asyncio
 import json
 import os
 import tempfile
@@ -176,6 +177,27 @@ class VerificationBudgetTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(result, "Last answer.")
     self.assertEqual(len(requests), 2)
     self.assertEqual(check.await_count, 2)
+
+  async def test_wrap_up_call_is_bounded_and_returns_partial_summary(self):
+    workdir = tempfile.mkdtemp(prefix="aikit-wrapup-")
+    session = LocalSession(
+        "Write `output/report.md`.", workdir, timeout_sec=0.3, quiet=True)
+    session.final_message = "partial summary"
+
+    async def hang(**kwargs):
+      await asyncio.sleep(30)
+
+    saved = serve.client, serve.VERIFY, serve.MIN_INTERVAL, serve._sent
+    serve.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=hang)))
+    serve.VERIFY = False
+    serve.MIN_INTERVAL = 0
+    serve._sent.clear()
+    try:
+      result = await asyncio.wait_for(serve.solve(session), timeout=3)
+    finally:
+      serve.client, serve.VERIFY, serve.MIN_INTERVAL, serve._sent = saved
+    self.assertEqual(result, "partial summary")
 
 
 if __name__ == "__main__":
