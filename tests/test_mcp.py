@@ -235,6 +235,21 @@ class MCPGatewayTests(unittest.IsolatedAsyncioTestCase):
         ["_3d__lookup"],
     )
 
+  async def test_mcp_tool_call_is_bounded_by_remaining_task_time(self):
+    session = FakeSession({"http://fake/docs": FakeMCP([tool_schema()])})
+    gateway = serve.MCPGateway(session)
+    await gateway.connect()
+    server = gateway.servers[0]
+
+    async def stalled(*args):
+      await asyncio.sleep(30)
+
+    server.call = stalled
+    session.time_left = lambda: 0.1
+    found = await asyncio.wait_for(
+        gateway.invoke("docs__lookup", {"query": "beam"}), timeout=2)
+    self.assertIn("timed out", found)
+
   async def test_solve_offers_direct_mcp_tools_and_runs_them(self):
     class Message:
       def __init__(self, content=None, tool_calls=None):

@@ -85,7 +85,8 @@ def harness_events(run, task):
             int(m.group(1)), int(m.group(2)), m.group(3))
     for name in re.findall(
         r"^harness: ([A-Za-z0-9_-]+__[A-Za-z0-9_-]+"
-        r"|bash|read_file|write_file|mcp_find|mcp_call|model)\b", txt, re.M):
+        r"|bash|read_file|write_file|edit_file|mcp_find|mcp_call|model)\b",
+        txt, re.M):
         ev["tool_calls"][name] = ev["tool_calls"].get(name, 0) + 1
     ev["verify_checkpoint"] = len(re.findall(r"harness: verify checkpoint", txt))
     ev["verify_rounds"] = len(re.findall(r"harness: verify round", txt))

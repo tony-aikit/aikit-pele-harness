@@ -105,8 +105,8 @@ for f in spec["files"]:
             if r.get("zip_ok") and f.endswith(tuple(ooxml)):
                 try:
                     with zipfile.ZipFile(f) as z:
-                        for name in z.namelist():
-                            if name.endswith((".xml", ".rels")):
+                        for name in ooxml.get(os.path.splitext(f)[1].lower(), ()):
+                            if name in names:
                                 ET.fromstring(z.read(name))
                     r["xml_ok"] = True
                 except Exception as e:

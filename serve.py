@@ -85,7 +85,12 @@ async def pace(est_tokens):
       _sent.pop(0)
     last = _sent[-1][0] if _sent else 0
     used = sum(t for _, t in _sent)
-    if now - last >= MIN_INTERVAL and used + est_tokens <= TPM_LIMIT:
+    # A single prompt can be larger than TPM_LIMIT. Waiting for that budget
+    # can never succeed (used stays 0 without a request), so allow the call
+    # once there is no recent request in the window.
+    if now - last >= MIN_INTERVAL and (
+        not _sent or used + est_tokens <= TPM_LIMIT
+    ):
       return
     await asyncio.sleep(1.0)
 
@@ -457,12 +462,7 @@ class MCPGateway:
     """Runs a direct MCP tool or mcp_find/mcp_call; returns None if not ours."""
     if name in self.by_name:
       server, definition = self.by_name[name]
-      try:
-        return await server.call(definition["name"], args)
-      except taskbridge.Cancelled:
-        raise
-      except Exception as exc:
-        return f"error: MCP tool {name} failed: {type(exc).__name__}: {exc}"
+      return await self._call_server_tool(name, server, definition, args)
     if name == "mcp_find":
       return self.find(str(args.get("query", "")))
     if name == "mcp_call":
@@ -478,13 +478,35 @@ class MCPGateway:
       if not isinstance(arguments, dict):
         return "error: the tool arguments must be a JSON object"
       server, definition = self.by_name[target]
-      try:
-        return await server.call(definition["name"], arguments)
-      except taskbridge.Cancelled:
-        raise
-      except Exception as exc:
-        return f"error: MCP tool {target} failed: {type(exc).__name__}: {exc}"
+      return await self._call_server_tool(
+          target, server, definition, arguments)
     return None
+
+  def call_timeout(self):
+    """Leaves room for the final summary before the evaluator deadline."""
+    left = self.session.time_left()
+    if left is None:
+      return None
+    if left < WRAP_UP_SEC:
+      return max(0.05, left)
+    return max(1.0, left - WRAP_UP_SEC)
+
+  async def _call_server_tool(self, name, server, definition, arguments):
+    """Calls one MCP tool without losing the task's wrap-up time."""
+    try:
+      result = server.call(definition["name"], arguments)
+      timeout = self.call_timeout()
+      if timeout is not None:
+        result = await asyncio.wait_for(result, timeout=timeout)
+      else:
+        result = await result
+      return result
+    except asyncio.TimeoutError:
+      return f"error: MCP tool {name} timed out before the task deadline"
+    except taskbridge.Cancelled:
+      raise
+    except Exception as exc:
+      return f"error: MCP tool {name} failed: {type(exc).__name__}: {exc}"
 
 
 def clip(text):
@@ -654,6 +676,11 @@ async def recover(session, messages, exc, waits, until):
   left = session.time_left()
   if left is not None and left > until:
     wait = min(wait, left - until)
+  elif left is not None:
+    wait = min(wait, max(0.0, left - 1.0))
+  if wait <= 0:
+    await session.log("not enough time to retry the model call")
+    return False
   await session.log(
       f"model call failed ({str(exc)[:200]}); again in {wait:.0f} s"
   )
@@ -727,7 +754,13 @@ async def solve(session):
       # after-a-final-answer check. Check the disk here. If a gap exists and
       # this is the first gap round, unlock VERIFY_EXTRA so the model can act
       # on the feedback.
-      if VERIFY and not extra_granted and VERIFY_EXTRA > 0:
+      time_left = session.time_left()
+      if (
+          VERIFY
+          and not extra_granted
+          and VERIFY_EXTRA > 0
+          and (time_left is None or time_left > WRAP_UP_SEC)
+      ):
         gaps = await verify.check(session, spec)
         if gaps:
           rounds += 1
@@ -853,7 +886,7 @@ async def solve(session):
       messages[-1][
           "content"
       ] += f"\n[{int(session.time_left() // 60)} minutes left]"
-    messages[-1]["content"] += f"\n[model call {calls} of {MAX_CALLS}]"
+    messages[-1]["content"] += f"\n[model call {calls} of {budget}]"
     if VERIFY and not checkpointed and calls >= int(0.6 * MAX_CALLS):
       checkpointed = True
       gaps = await verify.check(session, spec)

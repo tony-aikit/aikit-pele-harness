@@ -205,6 +205,35 @@ class VerificationBudgetTests(unittest.IsolatedAsyncioTestCase):
     logs = "\n".join(text for kind, text in session.events if kind == "log")
     self.assertIn("wrap-up model call timed out", logs)
 
+  async def test_pace_does_not_deadlock_when_one_prompt_exceeds_tpm_limit(self):
+    old_sent = serve._sent[:]
+    serve._sent.clear()
+    try:
+      with mock.patch.object(serve, "MIN_INTERVAL", 0), \
+          mock.patch.object(serve, "TPM_LIMIT", 1):
+        await asyncio.wait_for(serve.pace(10 ** 9), timeout=1)
+    finally:
+      serve._sent[:] = old_sent
+
+  async def test_recover_does_not_sleep_past_the_deadline(self):
+    class DummySession:
+      def __init__(self):
+        self.logs = []
+
+      def time_left(self):
+        return 0.5
+
+      async def log(self, text):
+        self.logs.append(text)
+
+    session = DummySession()
+    retry = await asyncio.wait_for(
+        serve.recover(session, [], RuntimeError("boom"), iter([10]), 240),
+        timeout=1,
+    )
+    self.assertFalse(retry)
+    self.assertIn("not enough time", "\n".join(session.logs))
+
 
 if __name__ == "__main__":
   unittest.main()
