@@ -181,10 +181,13 @@ class VerificationBudgetTests(unittest.IsolatedAsyncioTestCase):
   async def test_wrap_up_call_is_bounded_and_returns_partial_summary(self):
     workdir = tempfile.mkdtemp(prefix="aikit-wrapup-")
     session = LocalSession(
-        "Write `output/report.md`.", workdir, timeout_sec=0.3, quiet=True)
+        "Write `output/report.md`.", workdir, timeout_sec=1200, quiet=True)
+    session.time_left = lambda: 0.2  # deterministic: already inside wrap-up
     session.final_message = "partial summary"
+    model_calls = []
 
     async def hang(**kwargs):
+      model_calls.append(kwargs)
       await asyncio.sleep(30)
 
     saved = serve.client, serve.VERIFY, serve.MIN_INTERVAL, serve._sent
@@ -198,6 +201,9 @@ class VerificationBudgetTests(unittest.IsolatedAsyncioTestCase):
     finally:
       serve.client, serve.VERIFY, serve.MIN_INTERVAL, serve._sent = saved
     self.assertEqual(result, "partial summary")
+    self.assertEqual(len(model_calls), 1)
+    logs = "\n".join(text for kind, text in session.events if kind == "log")
+    self.assertIn("wrap-up model call timed out", logs)
 
 
 if __name__ == "__main__":

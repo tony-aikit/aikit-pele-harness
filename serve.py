@@ -132,17 +132,34 @@ def tool(name, description, required=None, **params):
   }
 
 
+def bool_arg(args, name, default=False):
+  """Reads a boolean tool argument, accepting only booleans or true/false."""
+  value = args.get(name, default)
+  if isinstance(value, bool):
+    return value
+  if isinstance(value, str):
+    lowered = value.strip().lower()
+    if lowered in ("true", "1"):
+      return True
+    if lowered in ("false", "0"):
+      return False
+  raise ValueError(f"{name} must be true or false")
+
+
 TOOLS = [
     tool(
         "bash",
-        "Run a bash command (120 s limit) and return its exit code and output.",
+        "Run a bash command in the task container and return its exit code and"
+        " output. timeout_sec defaults to 120 and is capped at 600.",
         required=["command"],
         command="string",
         timeout_sec={
             "type": "integer",
             "description": (
-                "Stop the command after this many seconds (default 120)."
+                "Stop the command after this many seconds (default 120, max 600)."
             ),
+            "minimum": 1,
+            "maximum": 600,
         },
     ),
     tool(
@@ -562,6 +579,7 @@ async def run_tool(session, fn, gateway=None):
         return "error: timeout_sec must be an integer"
       if timeout < 1:
         return "error: timeout_sec must be at least 1"
+      timeout = min(timeout, taskbridge.MAX_TIMEOUT_SEC)
       left = session.time_left()
       if left is not None:
         timeout = min(timeout, max(1, int(left - WRAP_UP_SEC)))
@@ -579,27 +597,28 @@ async def run_tool(session, fn, gateway=None):
         )
       return clip(data.decode("utf-8", "replace") or "(empty file)")
     if name == "write_file":
-      append = bool(args.get("append", False))
+      append = bool_arg(args, "append")
       return (
           f"wrote {await session.write_file(args['path'], args['content'], append)}"
           f" bytes to {args['path']}"
       )
     if name == "edit_file":
       path, old_text, new_text = args["path"], args["old_text"], args["new_text"]
+      replace_all = bool_arg(args, "replace_all")
       text = (await session.read_file(path)).decode("utf-8")
       count = text.count(old_text) if old_text else 0
       if count == 0:
         return f"error: old_text was not found in {path}"
-      if count > 1 and not args.get("replace_all"):
+      if count > 1 and not replace_all:
         return (
             f"error: old_text occurs {count} times in {path}; add context to"
             " make it unique, or set replace_all"
         )
       await session.write_file(
           path,
-          text.replace(old_text, new_text, -1 if args.get("replace_all") else 1),
+          text.replace(old_text, new_text, -1 if replace_all else 1),
       )
-      return f"replaced {count if args.get('replace_all') else 1} occurrence(s) in {path}"
+      return f"replaced {count if replace_all else 1} occurrence(s) in {path}"
     return f"error: there is no tool named {name}"
   # ValueError: content with an unpaired surrogate
   except (taskbridge.TaskError, KeyError, TypeError, ValueError) as exc:

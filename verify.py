@@ -137,9 +137,16 @@ async def check(session, spec: dict) -> list[str]:
     if not spec["files"]:
       for d in spec["dirs"]:
         r = await session.exec(
-            "find %s -type f -size +0c -print 2>/dev/null | head -n 1" % _q(d)
+            "set -o pipefail; find %s -type f -size +0c -print 2>/dev/null"
+            " | head -n 1" % _q(d)
         )
-        if not r["output"].strip():
+        found = r["output"].strip()
+        if found:
+          continue
+        if r.get("exit_code", 0) != 0:
+          gaps.append(f"`{d}` could not be inspected (find exit"
+                      f" {r.get('exit_code')})")
+        else:
           gaps.append(f"`{d}` holds no non-empty deliverable files")
     return gaps
   gaps = []

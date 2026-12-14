@@ -24,6 +24,8 @@ class BuiltinToolTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(set(by_name), {"bash", "read_file", "write_file", "edit_file"})
     self.assertEqual(by_name["bash"]["parameters"]["required"], ["command"])
     self.assertIn("timeout_sec", by_name["bash"]["parameters"]["properties"])
+    timeout = by_name["bash"]["parameters"]["properties"]["timeout_sec"]
+    self.assertEqual((timeout["minimum"], timeout["maximum"]), (1, 600))
     self.assertEqual(
         by_name["write_file"]["parameters"]["required"], ["path", "content"])
     self.assertIn("append", by_name["write_file"]["parameters"]["properties"])
@@ -70,6 +72,24 @@ class BuiltinToolTests(unittest.IsolatedAsyncioTestCase):
           "edit_file", path="dupes.txt", old_text="zzz", new_text="x"))
       self.assertIn("was not found", missing)
 
+  async def test_boolean_args_do_not_use_string_truthiness(self):
+    with tempfile.TemporaryDirectory() as d:
+      session = LocalSession("x", d, quiet=True)
+      await session.write_file("text.txt", "a a")
+      ambiguous = await serve.run_tool(session, call(
+          "edit_file", path="text.txt", old_text="a", new_text="b",
+          replace_all="false"))
+      self.assertIn("occurs 2 times", ambiguous)
+      self.assertEqual(await session.read_file("text.txt"), b"a a")
+      out = await serve.run_tool(session, call(
+          "write_file", path="text.txt", content="Z", append="false"))
+      self.assertIn("wrote 1 bytes", out)
+      self.assertEqual(await session.read_file("text.txt"), b"Z")
+      bad = await serve.run_tool(session, call(
+          "write_file", path="text.txt", content="Y", append="maybe"))
+      self.assertIn("must be true or false", bad)
+      self.assertEqual(await session.read_file("text.txt"), b"Z")
+
   async def test_binary_read_file_is_described_not_dumped(self):
     with tempfile.TemporaryDirectory() as d:
       session = LocalSession("x", d, quiet=True)
@@ -93,6 +113,13 @@ class BuiltinToolTests(unittest.IsolatedAsyncioTestCase):
           "bash", command="true", timeout_sec=7))
       self.assertIn("exit code 0", out)
       self.assertEqual(seen[-1], 7)
+      await serve.run_tool(session, call(
+          "bash", command="true", timeout_sec=9999))
+      self.assertEqual(seen[-1], 600)
+      session.time_left = lambda: 300
+      await serve.run_tool(session, call(
+          "bash", command="true", timeout_sec=500))
+      self.assertEqual(seen[-1], 60)
       self.assertIn("must be an integer", await serve.run_tool(
           session, call("bash", command="true", timeout_sec="nope")))
       self.assertIn("at least 1", await serve.run_tool(
