@@ -10,6 +10,20 @@ import verify
 from local_session import LocalSession
 
 
+class NoPythonSession(LocalSession):
+  """Simulates a task container whose python3 is unavailable."""
+
+  async def exec(self, command, timeout_sec=120):
+    if command.startswith("python3 -c"):
+      return {
+          "exit_code": 127,
+          "output": "python3: command not found\n",
+          "truncated": False,
+          "timed_out": False,
+      }
+    return await super().exec(command, timeout_sec=timeout_sec)
+
+
 def write_zip(path, names):
   os.makedirs(os.path.dirname(path), exist_ok=True)
   with zipfile.ZipFile(path, "w") as archive:
@@ -69,6 +83,18 @@ class OfficeFormatTests(unittest.IsolatedAsyncioTestCase):
           {"files": [path], "dirs": [], "members": []},
       )
       self.assertTrue(any("malformed XML" in gap for gap in gaps), gaps)
+
+  async def test_no_python_fallback_still_checks_directory_deliverables(self):
+    with tempfile.TemporaryDirectory() as d:
+      out = os.path.join(d, "output")
+      os.makedirs(out)
+      spec = {"files": [], "dirs": [out + "/"], "members": []}
+      gaps = await verify.check(NoPythonSession("x", d, quiet=True), spec)
+      self.assertTrue(any("no non-empty" in gap for gap in gaps), gaps)
+      with open(os.path.join(out, "report.md"), "w") as handle:
+        handle.write("done")
+      self.assertEqual(
+          await verify.check(NoPythonSession("x", d, quiet=True), spec), [])
 
 
 if __name__ == "__main__":

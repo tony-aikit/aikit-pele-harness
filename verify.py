@@ -134,6 +134,13 @@ async def check(session, spec: dict) -> list[str]:
       r = await session.exec("test -s %s && echo OK || echo MISSING" % _q(f))
       if "OK" not in r["output"]:
         gaps.append(f"{f} is missing or empty")
+    if not spec["files"]:
+      for d in spec["dirs"]:
+        r = await session.exec(
+            "find %s -type f -size +0c -print 2>/dev/null | head -n 1" % _q(d)
+        )
+        if not r["output"].strip():
+          gaps.append(f"`{d}` holds no non-empty deliverable files")
     return gaps
   gaps = []
   for f, r in data["files"].items():
