@@ -6,7 +6,7 @@ Task text, agent messages, tool arguments/outputs, deliverables and grader detai
 competition data (Kaggle rules 7.b) and are never copied.
 """
 import csv, glob, json, os, re, shutil
-from datetime import datetime, timezone
+from datetime import datetime
 from zoneinfo import ZoneInfo
 
 ROOT = "/workspace/kaggle-pele"
