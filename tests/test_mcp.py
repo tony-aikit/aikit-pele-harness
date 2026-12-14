@@ -1,12 +1,16 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2026 AI Kit LLC
 """Offline tests for the task MCP gateway (no network or API key needed)."""
+import asyncio
 import json
 import os
 import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest import mock
+
+import httpx2
+import openai
 
 os.environ.setdefault("MODEL_NAME", "test-model")
 os.environ.setdefault("OPENAI_API_KEY", "not-a-real-key")
@@ -78,11 +82,17 @@ class FakeSession:
     ]
     self.logs = []
     self.fakes = servers
+    self.cancel = False
 
   async def log(self, text):
     self.logs.append(text)
 
+  def time_left(self):
+    return None
+
   async def http(self, url, method="POST", headers=None, body=b"", timeout_sec=120):
+    if self.cancel:
+      raise serve.taskbridge.Cancelled()
     if url not in self.fakes:
       raise AssertionError(f"unexpected URL {url}")
     return self.fakes[url].respond(json.loads(body), headers)
@@ -168,6 +178,18 @@ class MCPGatewayTests(unittest.IsolatedAsyncioTestCase):
     bad = await gateway.invoke("mcp_call", {"tool": "docs__missing"})
     self.assertTrue(bad.startswith("error:"))
 
+  async def test_find_bounds_one_oversized_schema_without_a_clip_marker_in_json(self):
+    huge = tool_schema()
+    huge["inputSchema"]["properties"]["query"]["description"] = "x" * 30000
+    session = FakeSession({"http://fake/docs": FakeMCP([huge])})
+    gateway = serve.MCPGateway(session)
+    with mock.patch.object(serve, "DIRECT_MCP_CHARS", 10):
+      await gateway.connect()
+    found = await gateway.invoke("mcp_find", {"query": "lookup"})
+    self.assertLessEqual(len(found), serve.RESULT_CHARS)
+    self.assertIn("schema truncated", found)
+    self.assertNotIn("characters cut", found)
+
   async def test_failed_server_is_skipped_without_aborting_the_task(self):
     fake = FakeMCP([tool_schema()], fail=True)
     session = FakeSession({"http://fake/docs": fake})
@@ -177,6 +199,41 @@ class MCPGatewayTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(gateway.by_name, {})
     self.assertEqual(gateway.mode, "none")
     self.assertTrue(any("unavailable" in line for line in session.logs))
+
+  async def test_stalled_discovery_is_bounded_and_cancel_is_not_swallowed(self):
+    class SlowSession(FakeSession):
+      async def http(self, *args, **kwargs):
+        await asyncio.sleep(30)
+
+    slow = SlowSession({"http://fake/docs": FakeMCP([tool_schema()])})
+    gateway = serve.MCPGateway(slow)
+    with mock.patch.object(serve, "MCP_CONNECT_SEC", 0.05):
+      prompt = await gateway.connect()
+    self.assertEqual(prompt, "")
+    self.assertTrue(any("timed out" in line for line in slow.logs))
+
+    fake = FakeMCP([tool_schema()])
+    session = FakeSession({"http://fake/docs": fake})
+    gateway = serve.MCPGateway(session)
+    session.cancel = True
+    with self.assertRaises(serve.taskbridge.Cancelled):
+      await gateway.connect()
+
+    session.cancel = False
+    gateway = serve.MCPGateway(session)
+    await gateway.connect()
+    session.cancel = True
+    with self.assertRaises(serve.taskbridge.Cancelled):
+      await gateway.invoke("docs__lookup", {"query": "beam"})
+
+  async def test_name_starting_with_a_digit_is_prefixed(self):
+    session = FakeSession({"http://fake/3d": FakeMCP([tool_schema()])})
+    gateway = serve.MCPGateway(session)
+    await gateway.connect()
+    self.assertEqual(
+        [t["function"]["name"] for t in gateway.tool_specs()],
+        ["_3d__lookup"],
+    )
 
   async def test_solve_offers_direct_mcp_tools_and_runs_them(self):
     class Message:
@@ -242,6 +299,81 @@ class MCPGatewayTests(unittest.IsolatedAsyncioTestCase):
                   requests[0]["messages"][0]["content"])
     self.assertEqual(fake.calls, [("lookup", {"query": "beam"})])
     self.assertIn('"query": "beam"', requests[1]["messages"][-1]["content"])
+
+  async def test_solve_falls_back_to_catalog_when_direct_schema_is_rejected(self):
+    class Message:
+      def __init__(self, content=None, tool_calls=None):
+        self.content, self.tool_calls = content, tool_calls
+
+      def model_dump(self, exclude_none=True):
+        out = {"role": "assistant"}
+        if self.content is not None:
+          out["content"] = self.content
+        if self.tool_calls:
+          out["tool_calls"] = self.tool_calls
+        return out
+
+    script = [
+        Message(tool_calls=[{
+            "id": "call_1", "type": "function",
+            "function": {
+                "name": "mcp_call",
+                "arguments": json.dumps({
+                    "tool": "docs__lookup", "arguments": {"query": "beam"},
+                }),
+            },
+        }]),
+        Message(content="Done after catalog call."),
+    ]
+    requests = []
+
+    async def create(**kwargs):
+      sent = dict(kwargs)
+      sent["messages"] = [dict(m) for m in kwargs["messages"]]
+      requests.append(sent)
+      if len(requests) == 1:
+        response = httpx2.Response(
+            400, request=httpx2.Request("POST", "http://fake/v1/chat"))
+        raise openai.BadRequestError(
+            "invalid tool schema", response=response, body=None)
+      message = script.pop(0)
+      return SimpleNamespace(
+          usage=None,
+          choices=[SimpleNamespace(
+              message=message,
+              finish_reason="tool_calls" if message.tool_calls else "stop",
+          )],
+      )
+
+    class MCPSession(LocalSession):
+      async def http(self, url, method="POST", headers=None, body=b"",
+                     timeout_sec=120):
+        return fake.respond(json.loads(body), headers)
+
+    fake = FakeMCP([tool_schema()])
+    workdir = tempfile.mkdtemp(prefix="aikit-mcp-fallback-")
+    session = MCPSession(
+        "Write `output/report.md`.", workdir, timeout_sec=1200, quiet=True)
+    session.mcp_servers = [{"name": "docs", "url": "http://fake/docs"}]
+    saved = serve.client, serve.VERIFY, serve.MIN_INTERVAL, serve._sent
+    serve.client = SimpleNamespace(
+        chat=SimpleNamespace(completions=SimpleNamespace(create=create)))
+    serve.VERIFY = False
+    serve.MIN_INTERVAL = 0
+    serve._sent.clear()
+    try:
+      result = await serve.solve(session)
+    finally:
+      serve.client, serve.VERIFY, serve.MIN_INTERVAL, serve._sent = saved
+    self.assertEqual(result, "Done after catalog call.")
+    self.assertEqual(len(requests), 3)
+    names = [{t["function"]["name"] for t in request["tools"]}
+             for request in requests]
+    self.assertIn("docs__lookup", names[0])
+    self.assertNotIn("docs__lookup", names[1])
+    self.assertIn("mcp_call", names[1])
+    self.assertIn("Call mcp_find", requests[1]["messages"][0]["content"])
+    self.assertEqual(fake.calls, [("lookup", {"query": "beam"})])
 
 
 if __name__ == "__main__":

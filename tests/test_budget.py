@@ -138,6 +138,45 @@ class VerificationBudgetTests(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(checkpoint_msg["role"], "user")
     self.assertIn("Budget checkpoint", checkpoint_msg["content"])
 
+  async def test_clean_cap_stops_without_a_response(self):
+    script = [
+        FakeMessage(tool_calls=[tool_call("true", "call_1")]),
+        FakeMessage(tool_calls=[tool_call("true", "call_2")]),
+    ]
+    checks = [[], []]
+    result, requests, check, _ = await self.run_script(
+        script, checks, calls=2, extra=3)
+    self.assertEqual(result, "")
+    self.assertEqual(len(requests), 2)
+    self.assertEqual(check.await_count, 2)
+
+  async def test_final_answer_gap_unlocks_extra_calls(self):
+    script = [
+        FakeMessage(content="Not delivered."),
+        FakeMessage(content="Done now."),
+    ]
+    checks = [["`output/report.md` does not exist"], []]
+    result, requests, check, _ = await self.run_script(
+        script, checks, calls=1, extra=1)
+    self.assertEqual(result, "Done now.")
+    self.assertEqual(len(requests), 2)
+    self.assertEqual(check.await_count, 2)
+
+  async def test_repeated_gaps_cannot_extend_past_the_extra_budget(self):
+    script = [
+        FakeMessage(tool_calls=[tool_call("true", "call_1")]),
+        FakeMessage(content="Last answer."),
+    ]
+    checks = [
+        ["`output/report.md` is missing"],  # checkpoint unlocks extra
+        ["`output/report.md` is still missing"],  # final gap, no third call
+    ]
+    result, requests, check, _ = await self.run_script(
+        script, checks, calls=1, extra=1)
+    self.assertEqual(result, "Last answer.")
+    self.assertEqual(len(requests), 2)
+    self.assertEqual(check.await_count, 2)
+
 
 if __name__ == "__main__":
   unittest.main()

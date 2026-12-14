@@ -146,6 +146,7 @@ TOOLS = [
 # MCP tools are offered directly up to this many characters of function JSON in
 # one request and at most MAX_TOOLS functions in total (a provider limit).
 DIRECT_MCP_CHARS = int(os.environ.get("DIRECT_MCP_CHARS", "40000"))
+MCP_CONNECT_SEC = float(os.environ.get("MCP_CONNECT_SEC", "120"))
 MAX_TOOLS = 128
 
 MCP_TOOLS = [
@@ -274,15 +275,31 @@ class MCPGateway:
 
   async def connect(self):
     """Connects to all task MCP servers and returns a system-prompt section."""
+    budget = MCP_CONNECT_SEC
+    left = self.session.time_left()
+    if left is not None:
+      budget = min(budget, max(1.0, left - WRAP_UP_SEC))
+    deadline = time.monotonic() + budget
     for spec in self.session.mcp_servers:
       if not isinstance(spec, dict):
         continue
       url = spec.get("url")
       if not isinstance(url, str) or not url:
         continue
+      remaining = deadline - time.monotonic()
+      if remaining <= 0:
+        await self.session.log("MCP tool discovery time budget exhausted")
+        break
       server = MCPServer(self.session, spec)
       try:
-        await server.start()
+        await asyncio.wait_for(server.start(), timeout=remaining)
+      except asyncio.TimeoutError:
+        await self.session.log(
+            f"MCP server {server.name} timed out during discovery"
+        )
+        continue
+      except taskbridge.Cancelled:
+        raise
       except Exception as exc:  # a failed app must not abort the whole task
         await self.session.log(
             f"MCP server {server.name} unavailable: {type(exc).__name__}:"
@@ -297,6 +314,8 @@ class MCPGateway:
       for definition in server.tools:
         original = definition["name"]
         base = re.sub(r"[^A-Za-z0-9_-]", "_", f"{server.name}__{original}")
+        if not re.match(r"[A-Za-z_]", base):
+          base = "_" + base
         exposed = unique_name(base, self.by_name)
         schema = definition.get("inputSchema")
         schema = dict(schema) if isinstance(schema, dict) else {}
@@ -331,6 +350,10 @@ class MCPGateway:
       self.mode = "direct"
       return MCP_DIRECT
     self.mode = "catalog"
+    return self.catalog_prompt()
+
+  def catalog_prompt(self):
+    """Returns the catalog-mode prompt for the tools discovered so far."""
     return MCP_CATALOG.format(catalog=self.catalog)
 
   def tool_specs(self):
@@ -362,14 +385,24 @@ class MCPGateway:
           f"no tool matches {query!r}; the available tool names are listed in"
           " the system prompt"
       )
-    found = [
-        f"{name}: {str(definition.get('description') or '')[:400]}\n"
-        f"parameters: {json.dumps(definition.get('inputSchema') or {})}"
-        for name, (_, definition) in best
-    ]
+    found = []
+    for name, (_, definition) in best:
+      entry = (
+          f"{name}: {str(definition.get('description') or '')[:400]}\n"
+          "parameters: "
+          + json.dumps(
+              definition.get("inputSchema") or {}, separators=(",", ":"))
+      )
+      if len(entry) > RESULT_CHARS:
+        # Do not let the harness's middle-clip put its marker inside the JSON.
+        entry = (
+            entry[:RESULT_CHARS - 100].rstrip()
+            + "\n[... schema truncated; call the tool with a simple object ...]"
+        )
+      found.append(entry)
     while len(found) > 1 and len("\n\n".join(found)) > RESULT_CHARS:
       found.pop()
-    return "\n\n".join(found)
+    return "\n\n".join(found)[:RESULT_CHARS]
 
   async def invoke(self, name, args):
     """Runs a direct MCP tool or mcp_find/mcp_call; returns None if not ours."""
@@ -377,6 +410,8 @@ class MCPGateway:
       server, definition = self.by_name[name]
       try:
         return await server.call(definition["name"], args)
+      except taskbridge.Cancelled:
+        raise
       except Exception as exc:
         return f"error: MCP tool {name} failed: {type(exc).__name__}: {exc}"
     if name == "mcp_find":
@@ -396,6 +431,8 @@ class MCPGateway:
       server, definition = self.by_name[target]
       try:
         return await server.call(definition["name"], arguments)
+      except taskbridge.Cancelled:
+        raise
       except Exception as exc:
         return f"error: MCP tool {target} failed: {type(exc).__name__}: {exc}"
     return None
@@ -638,6 +675,21 @@ async def solve(session):
     except asyncio.TimeoutError:
       continue
     except openai.APIError as exc:
+      # Some providers reject a complex MCP JSON Schema in a function
+      # declaration. The catalog path sends no task schemas with the request;
+      # switch to it rather than ending the task on that 400.
+      if (
+          gateway.direct
+          and getattr(exc, "status_code", None) == 400
+          and not CONTEXT_FULL.search(str(exc))
+      ):
+        gateway.direct = False
+        gateway.mode = "catalog_fallback"
+        tools = TOOLS + gateway.tool_specs()
+        messages[0]["content"] = SYSTEM.format(
+            workdir=session.workdir, mcp=gateway.catalog_prompt())
+        await session.log("MCP direct schemas rejected; using catalog mode")
+        continue
       if await recover(session, messages, exc, waits, WRAP_UP_SEC):
         continue
       raise

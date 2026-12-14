@@ -14,7 +14,8 @@ def write_zip(path, names):
   os.makedirs(os.path.dirname(path), exist_ok=True)
   with zipfile.ZipFile(path, "w") as archive:
     for name in names:
-      archive.writestr(name, "content")
+      body = "<root/>" if name.endswith((".xml", ".rels")) else "content"
+      archive.writestr(name, body)
 
 
 class OfficeFormatTests(unittest.IsolatedAsyncioTestCase):
@@ -56,6 +57,18 @@ class OfficeFormatTests(unittest.IsolatedAsyncioTestCase):
           {"files": [path], "dirs": [], "members": ["results.json", "report.md"]},
       )
       self.assertTrue(any("report.md" in gap for gap in gaps), gaps)
+
+  async def test_malformed_office_xml_is_reported(self):
+    with tempfile.TemporaryDirectory() as d:
+      path = os.path.join(d, "broken.xlsx")
+      with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("[Content_Types].xml", "this is not XML")
+        archive.writestr("xl/workbook.xml", "<root/>")
+      gaps = await verify.check(
+          LocalSession("x", d, quiet=True),
+          {"files": [path], "dirs": [], "members": []},
+      )
+      self.assertTrue(any("malformed XML" in gap for gap in gaps), gaps)
 
 
 if __name__ == "__main__":

@@ -78,7 +78,7 @@ def spec_from_instruction(text: str, workdir: str) -> dict:
 
 
 CHECK_PY = r'''
-import json, os, sys, zipfile
+import json, os, sys, zipfile, xml.etree.ElementTree as ET
 spec = json.loads(sys.argv[1]); out = {"files": {}, "dirs": {}}
 ooxml = {
     ".xlsx": ("[Content_Types].xml", "xl/workbook.xml"),
@@ -102,6 +102,15 @@ for f in spec["files"]:
                     r["empty_members"] = [os.path.basename(i.filename) for i in z.infolist() if i.file_size == 0 and not i.filename.endswith("/")]
             except Exception as e:
                 r["zip_ok"] = False; r["zip_error"] = str(e)[:200]
+            if r.get("zip_ok") and f.endswith(tuple(ooxml)):
+                try:
+                    with zipfile.ZipFile(f) as z:
+                        for name in z.namelist():
+                            if name.endswith((".xml", ".rels")):
+                                ET.fromstring(z.read(name))
+                    r["xml_ok"] = True
+                except Exception as e:
+                    r["xml_ok"] = False; r["xml_error"] = str(e)[:200]
     out["files"][f] = r
 for d in spec["dirs"]:
     n = 0
@@ -140,6 +149,11 @@ async def check(session, spec: dict) -> list[str]:
     if f.endswith(tuple(OOXML_PARTS)) and r.get("missing_parts"):
       gaps.append(
           f"`{f}` is missing standard Office parts: {', '.join(r['missing_parts'])}"
+      )
+      continue
+    if f.endswith(tuple(OOXML_PARTS)) and r.get("xml_ok") is False:
+      gaps.append(
+          f"`{f}` has malformed XML: {r.get('xml_error', 'parse error')}"
       )
       continue
     if f.endswith(".zip") and "members" in r:
