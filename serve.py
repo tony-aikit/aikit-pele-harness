@@ -310,6 +310,203 @@ class MCPServer(taskbridge.MCPClient):
     return f"error: {text}" if result.get("isError") else text
 
 
+class StdioMCPServer(taskbridge.MCPClient):
+  """A task MCP server spoken to over a child process's stdin/stdout."""
+
+  def __init__(self, session, spec):
+    super().__init__(session, "", client="aikit-harness")
+    self.name = str(spec.get("name") or "mcp")
+    self.command = str(spec.get("command") or "")
+    if not self.command:
+      raise ValueError("stdio MCP spec needs a command")
+    args = spec.get("args") or []
+    if not isinstance(args, (list, tuple)):
+      raise ValueError("stdio MCP spec args must be a list")
+    self.args = [str(arg) for arg in args]
+    self.env = None
+    if isinstance(spec.get("env"), dict):
+      self.env = {
+          **os.environ,
+          **{str(k): str(v) for k, v in spec["env"].items()},
+      }
+    self.cwd = spec.get("cwd") or getattr(session, "workdir", None) or None
+    self.tools = []
+    self.proc = None
+    self._ids = 0
+    self._lock = asyncio.Lock()
+    self._stderr_tail = ""
+    self._stderr_task = None
+    self._closed = False
+
+  async def start(self):
+    """Spawns the server and runs the MCP handshake and tool discovery."""
+    try:
+      self.proc = await asyncio.create_subprocess_exec(
+          self.command, *self.args,
+          stdin=asyncio.subprocess.PIPE,
+          stdout=asyncio.subprocess.PIPE,
+          stderr=asyncio.subprocess.PIPE,
+          cwd=self.cwd,
+          env=self.env,
+          limit=4 * 1024 * 1024,
+      )
+    except (OSError, ValueError) as exc:
+      raise taskbridge.MCPError(
+          f"cannot start {self.command}: {exc}") from exc
+    self._stderr_task = asyncio.create_task(self._drain_stderr())
+    try:
+      await self.initialize()
+      self.tools = await self.list_tools()
+    except BaseException:
+      await self.close()
+      raise
+
+  async def call(self, name, arguments):
+    """Calls tool `name` and returns its content as text (same shape as MCPServer)."""
+    result = await self.call_tool(name, arguments)
+    parts = []
+    content = (
+        result.get("content") if isinstance(result.get("content"), list) else []
+    )
+    for item in content:
+      kind = item.get("type") if isinstance(item, dict) else None
+      if kind == "text":
+        parts.append(str(item.get("text", "")))
+      elif kind == "resource":
+        parts.append(json.dumps(item.get("resource"))[:RESULT_CHARS])
+      elif kind == "resource_link":
+        parts.append(json.dumps(item)[:RESULT_CHARS])
+      else:
+        parts.append(f"[{kind or 'unknown'} content not shown]")
+    if not parts and result.get("structuredContent") is not None:
+      parts.append(json.dumps(result["structuredContent"]))
+    text = "\n".join(parts) or "(no content)"
+    return f"error: {text}" if result.get("isError") else text
+
+  async def _drain_stderr(self):
+    """Keeps a short stderr tail so a failed server can explain itself."""
+    try:
+      assert self.proc is not None and self.proc.stderr is not None
+      while True:
+        chunk = await self.proc.stderr.read(4096)
+        if not chunk:
+          break
+        self._stderr_tail = (
+            self._stderr_tail + chunk.decode("utf-8", "replace"))[-2000:]
+    except asyncio.CancelledError:
+      raise
+    except Exception:
+      pass
+
+  async def _write(self, message):
+    if self.proc is None or self.proc.stdin is None:
+      raise taskbridge.MCPError(f"stdio server {self.name} is not running")
+    try:
+      self.proc.stdin.write((json.dumps(message) + "\n").encode())
+      await self.proc.stdin.drain()
+    except (OSError, ConnectionError) as exc:
+      raise taskbridge.MCPError(
+          f"stdio server {self.name} closed its input: {exc}") from exc
+
+  async def _read_reply(self, method, want_id):
+    assert self.proc is not None and self.proc.stdout is not None
+    while True:
+      line = await self.proc.stdout.readline()
+      if not line:
+        await asyncio.sleep(0)
+        tail = self._stderr_tail.strip()[-300:]
+        await self.close()
+        detail = f": {tail}" if tail else ""
+        raise taskbridge.MCPError(
+            f"{method}: stdio server {self.name} closed its output{detail}")
+      text = line.decode("utf-8", "replace").strip()
+      if not text:
+        continue
+      try:
+        message = json.loads(text)
+      except ValueError:
+        continue  # tolerate stray non-protocol output on stdout
+      if not isinstance(message, dict):
+        continue
+      if "method" in message and "id" in message:
+        # A server-to-client request (e.g. ping): answer so it never waits.
+        await self._write({
+            "jsonrpc": "2.0", "id": message["id"],
+            "error": {"code": -32601, "message": "method not supported"},
+        })
+        continue
+      if message.get("id") != want_id:
+        continue  # notification, or a response to an earlier timed-out call
+      if "error" in message:
+        raise taskbridge.MCPError(f"{method}: {message['error']}")
+      result = message.get("result")
+      return result if isinstance(result, dict) else {}
+
+  async def rpc(self, method, params=None, notify=False):
+    """Sends one newline-delimited JSON-RPC message and reads its reply."""
+    if self._closed or self.proc is None:
+      raise taskbridge.MCPError(f"{method}: stdio server {self.name} is not running")
+    message = {
+        "jsonrpc": "2.0",
+        "method": method,
+        **({"params": params} if params is not None else {}),
+    }
+    if not notify:
+      message["id"] = None
+    async with self._lock:
+      if notify:
+        await self._write(message)
+        return None
+      self._ids += 1
+      message["id"] = self._ids
+      try:
+        await self._write(message)
+        return await self._read_reply(method, self._ids)
+      except asyncio.CancelledError:
+        await self.close()
+        raise
+      except taskbridge.MCPError as exc:
+        if self.proc is None or self.proc.returncode is not None:
+          await self.close()
+        elif "closed its output" in str(exc):
+          await self.close()
+        raise
+
+  async def close(self):
+    """Stops the child process and waits until it is gone (idempotent)."""
+    self._closed = True
+    proc, self.proc = self.proc, None
+    if proc is not None:
+      if proc.stdin is not None:
+        try:
+          proc.stdin.close()
+        except Exception:
+          pass
+      if proc.returncode is None:
+        try:
+          proc.terminate()
+        except ProcessLookupError:
+          pass
+        try:
+          await asyncio.wait_for(proc.wait(), timeout=1.0)
+        except asyncio.TimeoutError:
+          try:
+            proc.kill()
+          except ProcessLookupError:
+            pass
+          try:
+            await asyncio.wait_for(proc.wait(), timeout=2.0)
+          except asyncio.TimeoutError:
+            pass
+    task, self._stderr_task = self._stderr_task, None
+    if task is not None and not task.done():
+      task.cancel()
+      try:
+        await task
+      except (asyncio.CancelledError, Exception):
+        pass
+
+
 class MCPGateway:
   """The task's MCP servers and the tools they expose for one solve session.
 
@@ -338,19 +535,26 @@ class MCPGateway:
       if not isinstance(spec, dict):
         continue
       url = spec.get("url")
-      if not isinstance(url, str) or not url:
+      command = spec.get("command")
+      has_url = isinstance(url, str) and bool(url)
+      has_command = isinstance(command, str) and bool(command)
+      if not has_url and not has_command:
         continue
       remaining = deadline - time.monotonic()
       if remaining <= 0:
         await self.session.log("MCP tool discovery time budget exhausted")
         break
-      server = MCPServer(self.session, spec)
+      server = (MCPServer(self.session, spec) if has_url
+                else StdioMCPServer(self.session, spec))
       try:
         await asyncio.wait_for(server.start(), timeout=remaining)
       except asyncio.TimeoutError:
         await self.session.log(
             f"MCP server {server.name} timed out during discovery"
         )
+        close = getattr(server, "close", None)
+        if close is not None:
+          await close()
         continue
       except taskbridge.Cancelled:
         raise
@@ -359,6 +563,9 @@ class MCPGateway:
             f"MCP server {server.name} unavailable: {type(exc).__name__}:"
             f" {str(exc)[:200]}"
         )
+        close = getattr(server, "close", None)
+        if close is not None:
+          await close()
         continue
       if not server.tools:
         await self.session.log(f"MCP server {server.name}: 0 tools")
@@ -409,6 +616,18 @@ class MCPGateway:
   def catalog_prompt(self):
     """Returns the catalog-mode prompt for the tools discovered so far."""
     return MCP_CATALOG.format(catalog=self.catalog)
+
+  async def close(self):
+    """Reaps every stdio server process this gateway started."""
+    servers, self.servers = self.servers, []
+    for server in servers:
+      close = getattr(server, "close", None)
+      if close is None:
+        continue
+      try:
+        await close()
+      except Exception:
+        pass
 
   def tool_specs(self):
     """Returns the MCP function definitions to add to this task's tool list."""
@@ -729,171 +948,174 @@ async def solve(session):
     The final summary message from the model.
   """
   gateway = MCPGateway(session)
-  mcp_prompt = await gateway.connect()
-  tools = TOOLS + gateway.tool_specs()
-  messages = [
-      {"role": "system", "content": SYSTEM.format(
-          workdir=session.workdir, mcp=mcp_prompt)},
-      {"role": "user", "content": session.instruction},
-  ]
-  # head: the start of an answer cut off at the output limit
-  nudges, head, waits = 0, "", iter(RETRY_WAITS)
-  spec = verify.spec_from_instruction(session.instruction, session.workdir)
-  calls, rounds, checkpointed, last_prompt = 0, 0, False, 4000
-  extra_granted = False  # VERIFY_EXTRA unlocks only after the verifier finds a gap
-  await session.log(
-      f"verify={VERIFY} budget={MAX_CALLS}+{VERIFY_EXTRA if VERIFY else 0}"
-      f" files={len(spec['files'])} dirs={len(spec['dirs'])}"
-      f" mcp_servers={len(session.mcp_servers)} mcp_tools={len(gateway.by_name)}"
-      f" mcp_mode={gateway.mode} spec={spec}"
-  )
-  while True:
-    budget = MAX_CALLS + (VERIFY_EXTRA if VERIFY and extra_granted else 0)
-    if calls >= budget:
-      # The base budget can end on a tool-calling turn, before the usual
-      # after-a-final-answer check. Check the disk here. If a gap exists and
-      # this is the first gap round, unlock VERIFY_EXTRA so the model can act
-      # on the feedback.
-      time_left = session.time_left()
-      if (
-          VERIFY
-          and not extra_granted
-          and VERIFY_EXTRA > 0
-          and (time_left is None or time_left > WRAP_UP_SEC)
-      ):
-        gaps = await verify.check(session, spec)
-        if gaps:
-          rounds += 1
-          extra_granted = True
-          await session.log(f"verify round {rounds}: {gaps}")
-          messages.append({
-              "role": "user",
-              "content": verify.gap_message(
-                  gaps, MAX_CALLS + VERIFY_EXTRA - calls),
-          })
-          continue
-        await session.log("verify at call cap: OK")
-      await session.log(f"call budget reached ({calls})")
-      return session.final_message
-    await pace(last_prompt)
-    left = session.time_left()  # None when the task has no time limit
-    if left is not None and left <= 0:
-      await session.log("time limit reached before the next model call")
-      return session.final_message
-    wrap_up = left is not None and left < WRAP_UP_SEC
-    if wrap_up and messages[-1:] != [WRAP_UP]:  # asked once, also on a retry
-      messages.append(dict(WRAP_UP))
-    timeout = None
-    if left is not None:
-      timeout = max(0.05, left) if wrap_up else max(1.0, left - WRAP_UP_SEC)
-    try:  # a call still running when the wrap-up starts is stopped
-      reply = await asyncio.wait_for(
-          client.chat.completions.create(
-              model=MODEL,
-              messages=marked(messages),
-              tools=tools,
-              tool_choice="none" if wrap_up else "auto",
-              reasoning_effort=EFFORT,
-              max_completion_tokens=MAX_OUTPUT_TOKENS,
-          ),
-          timeout,
-      )
-    except asyncio.TimeoutError:
-      if wrap_up:
-        await session.log("wrap-up model call timed out")
-        return session.final_message
-      continue
-    except openai.APIError as exc:
-      # Some providers reject a complex MCP JSON Schema in a function
-      # declaration. The catalog path sends no task schemas with the request;
-      # switch to it rather than ending the task on that 400.
-      if (
-          gateway.direct
-          and getattr(exc, "status_code", None) == 400
-          and not CONTEXT_FULL.search(str(exc))
-      ):
-        gateway.direct = False
-        gateway.mode = "catalog_fallback"
-        tools = TOOLS + gateway.tool_specs()
-        messages[0]["content"] = SYSTEM.format(
-            workdir=session.workdir, mcp=gateway.catalog_prompt())
-        await session.log("MCP direct schemas rejected; using catalog mode")
-        continue
-      if await recover(session, messages, exc, waits, WRAP_UP_SEC):
-        continue
-      raise
-    waits = iter(RETRY_WAITS)
-    calls += 1
-    if reply.usage:
-      last_prompt = (reply.usage.prompt_tokens or 0) + 2000
-      _sent.append((time.time(), reply.usage.prompt_tokens or 0))
-      details = getattr(reply.usage, "prompt_tokens_details", None)
-      await session.usage(
-          MODEL,
-          reply.usage.prompt_tokens,
-          reply.usage.completion_tokens,
-          getattr(details, "cached_tokens", 0) or 0,
-      )
-    message, cut = (
-        reply.choices[0].message,
-        reply.choices[0].finish_reason == "length",
+  try:
+    mcp_prompt = await gateway.connect()
+    tools = TOOLS + gateway.tool_specs()
+    messages = [
+        {"role": "system", "content": SYSTEM.format(
+            workdir=session.workdir, mcp=mcp_prompt)},
+        {"role": "user", "content": session.instruction},
+    ]
+    # head: the start of an answer cut off at the output limit
+    nudges, head, waits = 0, "", iter(RETRY_WAITS)
+    spec = verify.spec_from_instruction(session.instruction, session.workdir)
+    calls, rounds, checkpointed, last_prompt = 0, 0, False, 4000
+    extra_granted = False  # VERIFY_EXTRA unlocks only after the verifier finds a gap
+    await session.log(
+        f"verify={VERIFY} budget={MAX_CALLS}+{VERIFY_EXTRA if VERIFY else 0}"
+        f" files={len(spec['files'])} dirs={len(spec['dirs'])}"
+        f" mcp_servers={len(session.mcp_servers)} mcp_tools={len(gateway.by_name)}"
+        f" mcp_mode={gateway.mode} spec={spec}"
     )
-    text = head + (message.content or "")
-    if text:
-      # what taskbridge sends if the time runs out first
-      session.final_message = text
-    # Send the message back as the endpoint returned it: Gemini refuses a tool
-    # call that comes back without its thought signature, which is one of the
-    # endpoint's own fields.
-    turn = message.model_dump(exclude_none=True)
-    if wrap_up or not message.tool_calls:
-      if VERIFY and not wrap_up and rounds < VERIFY_ROUNDS and not cut:
+    while True:
+      budget = MAX_CALLS + (VERIFY_EXTRA if VERIFY and extra_granted else 0)
+      if calls >= budget:
+        # The base budget can end on a tool-calling turn, before the usual
+        # after-a-final-answer check. Check the disk here. If a gap exists and
+        # this is the first gap round, unlock VERIFY_EXTRA so the model can act
+        # on the feedback.
+        time_left = session.time_left()
+        if (
+            VERIFY
+            and not extra_granted
+            and VERIFY_EXTRA > 0
+            and (time_left is None or time_left > WRAP_UP_SEC)
+        ):
+          gaps = await verify.check(session, spec)
+          if gaps:
+            rounds += 1
+            extra_granted = True
+            await session.log(f"verify round {rounds}: {gaps}")
+            messages.append({
+                "role": "user",
+                "content": verify.gap_message(
+                    gaps, MAX_CALLS + VERIFY_EXTRA - calls),
+            })
+            continue
+          await session.log("verify at call cap: OK")
+        await session.log(f"call budget reached ({calls})")
+        return session.final_message
+      await pace(last_prompt)
+      left = session.time_left()  # None when the task has no time limit
+      if left is not None and left <= 0:
+        await session.log("time limit reached before the next model call")
+        return session.final_message
+      wrap_up = left is not None and left < WRAP_UP_SEC
+      if wrap_up and messages[-1:] != [WRAP_UP]:  # asked once, also on a retry
+        messages.append(dict(WRAP_UP))
+      timeout = None
+      if left is not None:
+        timeout = max(0.05, left) if wrap_up else max(1.0, left - WRAP_UP_SEC)
+      try:  # a call still running when the wrap-up starts is stopped
+        reply = await asyncio.wait_for(
+            client.chat.completions.create(
+                model=MODEL,
+                messages=marked(messages),
+                tools=tools,
+                tool_choice="none" if wrap_up else "auto",
+                reasoning_effort=EFFORT,
+                max_completion_tokens=MAX_OUTPUT_TOKENS,
+            ),
+            timeout,
+        )
+      except asyncio.TimeoutError:
+        if wrap_up:
+          await session.log("wrap-up model call timed out")
+          return session.final_message
+        continue
+      except openai.APIError as exc:
+        # Some providers reject a complex MCP JSON Schema in a function
+        # declaration. The catalog path sends no task schemas with the request;
+        # switch to it rather than ending the task on that 400.
+        if (
+            gateway.direct
+            and getattr(exc, "status_code", None) == 400
+            and not CONTEXT_FULL.search(str(exc))
+        ):
+          gateway.direct = False
+          gateway.mode = "catalog_fallback"
+          tools = TOOLS + gateway.tool_specs()
+          messages[0]["content"] = SYSTEM.format(
+              workdir=session.workdir, mcp=gateway.catalog_prompt())
+          await session.log("MCP direct schemas rejected; using catalog mode")
+          continue
+        if await recover(session, messages, exc, waits, WRAP_UP_SEC):
+          continue
+        raise
+      waits = iter(RETRY_WAITS)
+      calls += 1
+      if reply.usage:
+        last_prompt = (reply.usage.prompt_tokens or 0) + 2000
+        _sent.append((time.time(), reply.usage.prompt_tokens or 0))
+        details = getattr(reply.usage, "prompt_tokens_details", None)
+        await session.usage(
+            MODEL,
+            reply.usage.prompt_tokens,
+            reply.usage.completion_tokens,
+            getattr(details, "cached_tokens", 0) or 0,
+        )
+      message, cut = (
+          reply.choices[0].message,
+          reply.choices[0].finish_reason == "length",
+      )
+      text = head + (message.content or "")
+      if text:
+        # what taskbridge sends if the time runs out first
+        session.final_message = text
+      # Send the message back as the endpoint returned it: Gemini refuses a tool
+      # call that comes back without its thought signature, which is one of the
+      # endpoint's own fields.
+      turn = message.model_dump(exclude_none=True)
+      if wrap_up or not message.tool_calls:
+        if VERIFY and not wrap_up and rounds < VERIFY_ROUNDS and not cut:
+          gaps = await verify.check(session, spec)
+          if gaps:
+            rounds += 1
+            extra_granted = True
+            await session.log(f"verify round {rounds}: {gaps}")
+            if message.content:
+              messages.append(turn)
+            left_calls = MAX_CALLS + VERIFY_EXTRA - calls
+            messages.append({"role": "user", "content": verify.gap_message(gaps, left_calls)})
+            continue
+        if wrap_up or (message.content and not cut) or nudges == MAX_NUDGES:
+          return session.final_message
+        nudges, head = nudges + 1, text
+        if message.content:  # cut off at the output limit
+          messages.append(turn)
+        messages.append({
+            "role": "user",
+            "content": (
+                "Your reply was cut off; continue where it stopped."
+                if cut
+                else "Continue the task, and finish with your summary."
+            ),
+        })
+        continue
+      nudges, head = 0, ""
+      messages.append(turn)
+      for call in turn["tool_calls"]:
+        await session.log(
+            f"{call['function']['name']} {call['function']['arguments'][:200]}"
+        )
+        content = await run_tool(session, call["function"], gateway)
+        messages.append(
+            {"role": "tool", "tool_call_id": call["id"], "content": content}
+        )
+      if left is not None:
+        messages[-1][
+            "content"
+        ] += f"\n[{int(session.time_left() // 60)} minutes left]"
+      messages[-1]["content"] += f"\n[model call {calls} of {budget}]"
+      if VERIFY and not checkpointed and calls >= int(0.6 * MAX_CALLS):
+        checkpointed = True
         gaps = await verify.check(session, spec)
         if gaps:
-          rounds += 1
-          extra_granted = True
-          await session.log(f"verify round {rounds}: {gaps}")
-          if message.content:
-            messages.append(turn)
-          left_calls = MAX_CALLS + VERIFY_EXTRA - calls
-          messages.append({"role": "user", "content": verify.gap_message(gaps, left_calls)})
-          continue
-      if wrap_up or (message.content and not cut) or nudges == MAX_NUDGES:
-        return session.final_message
-      nudges, head = nudges + 1, text
-      if message.content:  # cut off at the output limit
-        messages.append(turn)
-      messages.append({
-          "role": "user",
-          "content": (
-              "Your reply was cut off; continue where it stopped."
-              if cut
-              else "Continue the task, and finish with your summary."
-          ),
-      })
-      continue
-    nudges, head = 0, ""
-    messages.append(turn)
-    for call in turn["tool_calls"]:
-      await session.log(
-          f"{call['function']['name']} {call['function']['arguments'][:200]}"
-      )
-      content = await run_tool(session, call["function"], gateway)
-      messages.append(
-          {"role": "tool", "tool_call_id": call["id"], "content": content}
-      )
-    if left is not None:
-      messages[-1][
-          "content"
-      ] += f"\n[{int(session.time_left() // 60)} minutes left]"
-    messages[-1]["content"] += f"\n[model call {calls} of {budget}]"
-    if VERIFY and not checkpointed and calls >= int(0.6 * MAX_CALLS):
-      checkpointed = True
-      gaps = await verify.check(session, spec)
-      if gaps:
-        await session.log(f"verify checkpoint: {gaps}")
-        messages.append({"role": "user", "content": verify.checkpoint_message(gaps, calls, MAX_CALLS)})
-        extra_granted = True  # the gap is actionable: unlock the verification calls
+          await session.log(f"verify checkpoint: {gaps}")
+          messages.append({"role": "user", "content": verify.checkpoint_message(gaps, calls, MAX_CALLS)})
+          extra_granted = True  # the gap is actionable: unlock the verification calls
+  finally:
+    await gateway.close()
 
 
 if __name__ == "__main__":

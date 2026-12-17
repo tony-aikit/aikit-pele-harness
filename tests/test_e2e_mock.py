@@ -4,6 +4,7 @@
 against a scripted fake OpenAI-compatible server. Needs no API key and no network."""
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -111,6 +112,29 @@ class MockEndToEnd(unittest.TestCase):
     out, _ = run(m, ("--no-verify",))
     self.assertEqual(out["grade"]["score"], 0.0)
     self.assertEqual(len(m.requests), 1)
+
+  def test_out_writes_the_same_result_json(self):
+    m = FakeModel([{"role": "assistant", "content": "Done."}])
+    with tempfile.TemporaryDirectory() as d:
+      out_path = os.path.join(d, "nested", "result.json")
+      out, _ = run(m, ("--out", out_path))
+      with open(out_path) as fh:
+        on_disk = json.load(fh)
+    self.assertEqual(on_disk, out)
+    self.assertIn("grade", on_disk)
+
+  def test_mcp_server_flag_attaches_a_stdio_tool_for_a_public_run(self):
+    fixture = os.path.join(ROOT, "tests", "mcp_stdio_fixture.py")
+    m = FakeModel([
+        tool_call("fixture__add", {"a": 2, "b": 3}, 1),
+        {"role": "assistant", "content": "Done."},
+    ])
+    spec = f"fixture={shlex.quote(sys.executable)} {shlex.quote(fixture)}"
+    out, _ = run(m, ("--mcp-server", spec))
+    self.assertEqual(out["grade"]["score"], 0.0)
+    offered = [t["function"]["name"] for t in m.requests[0]["tools"]]
+    self.assertIn("fixture__add", offered)
+    self.assertTrue(m.requests[1]["messages"][-1]["content"].startswith("5\n"))
 
 
 if __name__ == "__main__":

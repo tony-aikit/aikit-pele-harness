@@ -20,11 +20,12 @@ MAX_OUTPUT = 100_000
 class LocalSession:
   """Same attributes and coroutines serve.solve() uses on taskbridge.Session."""
 
-  def __init__(self, instruction, workdir, timeout_sec=1200, quiet=False):
+  def __init__(self, instruction, workdir, timeout_sec=1200, quiet=False,
+               mcp_servers=None):
     self.instruction = instruction
     self.workdir = os.path.abspath(workdir)
     self.limits = {"agent_timeout_sec": timeout_sec}
-    self.mcp_servers = []
+    self.mcp_servers = [s for s in (mcp_servers or []) if isinstance(s, dict)]
     self.deadline = time.monotonic() + timeout_sec if timeout_sec else None
     self.final_message = ""
     self.quiet = quiet
