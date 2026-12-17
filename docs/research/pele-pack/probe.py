@@ -1,4 +1,4 @@
-import subprocess, json, time, sys
+import subprocess, json, time
 BIN="/home/hatch/workspace/rul-mcp-wasm/target/release/rul-mcp-wasm"
 p=subprocess.Popen([BIN],cwd="/home/hatch/workspace/rul-mcp-wasm",stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
 def send(obj):
