@@ -1,0 +1,464 @@
+{
+ "run_id": "b0-foundation-strategy-n2",
+ "agent": {
+  "name": "aikit-b0",
+  "version": "aikit-b0 (plebench-serve:1be61b0f5caacb97)",
+  "model_name": "gemini-3.5-flash-lite"
+ },
+ "final_metrics": {
+  "total_prompt_tokens": 1605861,
+  "total_completion_tokens": 6034,
+  "total_cached_tokens": 1360111,
+  "total_steps": 41
+ },
+ "note": "Step index only: tool names, exit codes and message lengths. Messages, tool arguments and outputs are competition data and are not published.",
+ "steps": [
+  {
+   "step": 1,
+   "source": "user",
+   "tools": [],
+   "exit_codes": [],
+   "message_chars": 13291
+  },
+  {
+   "step": 2,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 3,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    1
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 4,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 5,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 6,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 7,
+   "source": "agent",
+   "tools": [
+    "read_file"
+   ],
+   "exit_codes": [
+    null
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 8,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    1
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 9,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 10,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 11,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 12,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 13,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 14,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 15,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    1
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 16,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 17,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 18,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 19,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 20,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 21,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    1
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 22,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 23,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 24,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 25,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 26,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 27,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 28,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    1
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 29,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 30,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 31,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 32,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 33,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 34,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 35,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 36,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 37,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 38,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 39,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 40,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  },
+  {
+   "step": 41,
+   "source": "agent",
+   "tools": [
+    "exec"
+   ],
+   "exit_codes": [
+    0
+   ],
+   "message_chars": 0
+  }
+ ]
+}

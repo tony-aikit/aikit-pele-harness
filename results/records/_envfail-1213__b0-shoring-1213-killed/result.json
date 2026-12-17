@@ -1,0 +1,21 @@
+{
+ "run_id": "_envfail-1213__b0-shoring-1213-killed",
+ "source_dir": "runs/_envfail-1213/b0-shoring-1213-killed",
+ "arm": "b0",
+ "submission": "aikit-b0",
+ "task": "shoring-design-verification",
+ "measured": false,
+ "score": null,
+ "status": "unmeasured: run interrupted",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-14T02:40:55Z",
+ "finished_ct": "2026-12-13 20:40 CT",
+ "wall_seconds": null,
+ "tokens": null,
+ "cost_proxy_usd": null,
+ "harness_commit": "36e4412",
+ "harness_dirty": false,
+ "started_ct": "2026-12-13 20:27 CT",
+ "harness_events": null
+}

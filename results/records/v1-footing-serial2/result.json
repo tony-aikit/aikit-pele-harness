@@ -1,0 +1,37 @@
+{
+ "run_id": "v1-footing-serial2",
+ "source_dir": "runs/v1-footing-serial2",
+ "arm": "v1",
+ "submission": "aikit-v1",
+ "task": "footing-settlement-verification",
+ "measured": true,
+ "score": 0.274194,
+ "status": "ok",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-13T17:15:39Z",
+ "finished_ct": "2026-12-13 11:15 CT",
+ "wall_seconds": 503,
+ "tokens": {
+  "input": 736942,
+  "cache": 592165,
+  "output": 6536
+ },
+ "cost_proxy_usd": 0.1775,
+ "harness_commit": "e3ce8af",
+ "harness_dirty": false,
+ "started_ct": "2026-12-13 11:06 CT",
+ "trajectory_steps": 31,
+ "stop_condition": "serve stop condition: done",
+ "harness_events": {
+  "verify_enabled": true,
+  "call_budget": "40+8",
+  "tool_calls": {
+   "bash": 27
+  },
+  "verify_checkpoint": 0,
+  "verify_rounds": 0,
+  "call_budget_reached": false,
+  "stop": null
+ }
+}

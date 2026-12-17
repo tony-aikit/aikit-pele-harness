@@ -1,0 +1,37 @@
+{
+ "run_id": "v1-wind-diaphragm-shear-n2",
+ "source_dir": "runs/v1-wind-diaphragm-shear-n2",
+ "arm": "v1",
+ "submission": "aikit-v1",
+ "task": "wind-diaphragm-shear",
+ "measured": true,
+ "score": 0.063492,
+ "status": "ok",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-08T02:45:10Z",
+ "finished_ct": "2026-12-07 20:45 CT",
+ "wall_seconds": 716,
+ "tokens": {
+  "input": 941407,
+  "cache": 633678,
+  "output": 17460
+ },
+ "cost_proxy_usd": 0.3438,
+ "harness_commit": "e3ce8af",
+ "harness_dirty": false,
+ "started_ct": null,
+ "trajectory_steps": 39,
+ "stop_condition": "serve stop condition: done",
+ "harness_events": {
+  "verify_enabled": true,
+  "call_budget": "40+8",
+  "tool_calls": {
+   "bash": 35
+  },
+  "verify_checkpoint": 1,
+  "verify_rounds": 0,
+  "call_budget_reached": false,
+  "stop": null
+ }
+}

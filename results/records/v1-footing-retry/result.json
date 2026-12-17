@@ -1,0 +1,32 @@
+{
+ "run_id": "v1-footing-retry",
+ "source_dir": "runs/v1-footing-retry",
+ "arm": "v1",
+ "submission": "aikit-v1",
+ "task": "footing-settlement-verification",
+ "measured": false,
+ "score": null,
+ "status": "unmeasured: evaluator failed (environment)",
+ "model": "gemini-3.5-flash-lite",
+ "judge_model": "gemini-3.1-flash-lite",
+ "finished_utc": "2026-12-13T16:48:27Z",
+ "finished_ct": "2026-12-13 10:48 CT",
+ "wall_seconds": null,
+ "tokens": null,
+ "cost_proxy_usd": null,
+ "harness_commit": "e3ce8af",
+ "harness_dirty": false,
+ "started_ct": "2026-12-13 10:36 CT",
+ "harness_events": {
+  "verify_enabled": true,
+  "call_budget": "40+8",
+  "tool_calls": {
+   "bash": 21,
+   "write_file": 1
+  },
+  "verify_checkpoint": 0,
+  "verify_rounds": 0,
+  "call_budget_reached": false,
+  "stop": null
+ }
+}

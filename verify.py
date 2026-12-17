@@ -14,11 +14,18 @@ import json
 import posixpath
 import re
 
-EXTS = "zip|md|pdf|xlsx|xls|docx|csv|json|py|ifc|txt|dxf|dwg|html|png|svg|yaml|yml"
+EXTS = "zip|md|pdf|xlsx|xls|docx|pptx|csv|json|py|ifc|txt|dxf|dwg|html|png|svg|yaml|yml"
 PATH_RE = re.compile(r"(?<![\w/.-])((?:/|output/)[\w./-]*?\.(?:%s))\b" % EXTS)
 NAME_RE = re.compile(r"`([\w.-]+\.(?:%s))`|\*\*`?([\w.-]+\.(?:%s))`?\*\*" % (EXTS, EXTS))
 OUTDIR_RE = re.compile(r"under `?(/?[\w./-]*output/?)`?")
-ZIPLIKE = (".zip", ".xlsx", ".docx")
+ZIPLIKE = (".zip", ".xlsx", ".docx", ".pptx")
+# A readable office file is a ZIP that must also hold the standard OOXML parts.
+# This catches a valid ZIP renamed to .xlsx/.docx/.pptx.
+OOXML_PARTS = {
+    ".xlsx": ("[Content_Types].xml", "xl/workbook.xml"),
+    ".docx": ("[Content_Types].xml", "word/document.xml"),
+    ".pptx": ("[Content_Types].xml", "ppt/presentation.xml"),
+}
 
 
 TASKDIR_RE = re.compile(
@@ -71,20 +78,39 @@ def spec_from_instruction(text: str, workdir: str) -> dict:
 
 
 CHECK_PY = r'''
-import json, os, sys, zipfile
+import json, os, sys, zipfile, xml.etree.ElementTree as ET
 spec = json.loads(sys.argv[1]); out = {"files": {}, "dirs": {}}
+ooxml = {
+    ".xlsx": ("[Content_Types].xml", "xl/workbook.xml"),
+    ".docx": ("[Content_Types].xml", "word/document.xml"),
+    ".pptx": ("[Content_Types].xml", "ppt/presentation.xml"),
+}
 for f in spec["files"]:
     r = {"exists": os.path.isfile(f)}
     if r["exists"]:
         r["size"] = os.path.getsize(f)
-        if f.endswith((".zip", ".xlsx", ".docx")):
+        if f.endswith((".zip", ".xlsx", ".docx", ".pptx")):
             try:
                 with zipfile.ZipFile(f) as z:
                     r["zip_ok"] = z.testzip() is None
-                    r["members"] = [os.path.basename(n) for n in z.namelist() if not n.endswith("/")]
+                    names = z.namelist()
+                    r["members"] = [os.path.basename(n) for n in names if not n.endswith("/")]
+                    r["missing_parts"] = [
+                        n for n in ooxml.get(os.path.splitext(f)[1].lower(), ())
+                        if n not in names
+                    ]
                     r["empty_members"] = [os.path.basename(i.filename) for i in z.infolist() if i.file_size == 0 and not i.filename.endswith("/")]
             except Exception as e:
                 r["zip_ok"] = False; r["zip_error"] = str(e)[:200]
+            if r.get("zip_ok") and f.endswith(tuple(ooxml)):
+                try:
+                    with zipfile.ZipFile(f) as z:
+                        for name in ooxml.get(os.path.splitext(f)[1].lower(), ()):
+                            if name in names:
+                                ET.fromstring(z.read(name))
+                    r["xml_ok"] = True
+                except Exception as e:
+                    r["xml_ok"] = False; r["xml_error"] = str(e)[:200]
     out["files"][f] = r
 for d in spec["dirs"]:
     n = 0
@@ -108,6 +134,20 @@ async def check(session, spec: dict) -> list[str]:
       r = await session.exec("test -s %s && echo OK || echo MISSING" % _q(f))
       if "OK" not in r["output"]:
         gaps.append(f"{f} is missing or empty")
+    if not spec["files"]:
+      for d in spec["dirs"]:
+        r = await session.exec(
+            "set -o pipefail; find %s -type f -size +0c -print 2>/dev/null"
+            " | head -n 1" % _q(d)
+        )
+        found = r["output"].strip()
+        if found:
+          continue
+        if r.get("exit_code", 0) != 0:
+          gaps.append(f"`{d}` could not be inspected (find exit"
+                      f" {r.get('exit_code')})")
+        else:
+          gaps.append(f"`{d}` holds no non-empty deliverable files")
     return gaps
   gaps = []
   for f, r in data["files"].items():
@@ -119,6 +159,16 @@ async def check(session, spec: dict) -> list[str]:
       continue
     if f.endswith(ZIPLIKE) and r.get("zip_ok") is False:
       gaps.append(f"`{f}` is not a readable ZIP ({r.get('zip_error', 'corrupt')})")
+      continue
+    if f.endswith(tuple(OOXML_PARTS)) and r.get("missing_parts"):
+      gaps.append(
+          f"`{f}` is missing standard Office parts: {', '.join(r['missing_parts'])}"
+      )
+      continue
+    if f.endswith(tuple(OOXML_PARTS)) and r.get("xml_ok") is False:
+      gaps.append(
+          f"`{f}` has malformed XML: {r.get('xml_error', 'parse error')}"
+      )
       continue
     if f.endswith(".zip") and "members" in r:
       want = [m for m in spec["members"] if not m.endswith(".zip")]
