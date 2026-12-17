@@ -45,6 +45,15 @@ class CheckNotebook(unittest.TestCase):
       nb["cells"][4]["source"] = ["def broken(:\n"]
     self.assertTrue(any("syntax" in e for e in self._run(m)))
 
+  def test_notebook_pins_match_requirements(self):
+    with open(os.path.join(ROOT, "requirements.txt")) as fh:
+      pins = [line.strip() for line in fh if "==" in line and not line.startswith("#")]
+    with open(os.path.join(ROOT, "notebooks", "colab_quickstart.ipynb")) as fh:
+      nb = json.load(fh)
+    text = "\n".join("".join(c["source"]) for c in nb["cells"])
+    for pin in pins:
+      self.assertIn(pin, text)
+
 
 if __name__ == "__main__":
   unittest.main()
