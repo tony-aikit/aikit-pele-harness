@@ -1,0 +1,165 @@
+[
+ {
+  "query": "beam deflection bending moment",
+  "ms": 0.2,
+  "top": []
+ },
+ {
+  "query": "shear force diagram",
+  "ms": 0.4,
+  "top": []
+ },
+ {
+  "query": "soil settlement bearing capacity",
+  "ms": 0.1,
+  "top": []
+ },
+ {
+  "query": "stress strain modulus",
+  "ms": 0.0,
+  "top": []
+ },
+ {
+  "query": "mean standard deviation statistics",
+  "ms": 0.1,
+  "top": [
+   {
+    "name": "weighted_sum",
+    "score": 0.074,
+    "desc": "Weighted sum: dot product of a values column with a weights column, eight rows each"
+   }
+  ]
+ },
+ {
+  "query": "linear regression fit",
+  "ms": 0.1,
+  "top": []
+ },
+ {
+  "query": "solve linear system matrix",
+  "ms": 0.1,
+  "top": [
+   {
+    "name": "clamp_sum",
+    "score": 0.227,
+    "desc": "Clamp each value into the range zero to ten, then sum the clamped values"
+   }
+  ]
+ },
+ {
+  "query": "numeric integration trapezoidal",
+  "ms": 0.1,
+  "top": [
+   {
+    "name": "sum_values",
+    "score": 0.284,
+    "desc": "Sum all values in a single column of eight numbers; total aggregate over one arena"
+   },
+   {
+    "name": "clamp_sum",
+    "score": 0.187,
+    "desc": "Clamp each value into the range zero to ten, then sum the clamped values"
+   },
+   {
+    "name": "weighted_sum",
+    "score": 0.127,
+    "desc": "Weighted sum: dot product of a values column with a weights column, eight rows each"
+   }
+  ]
+ },
+ {
+  "query": "interpolation between points",
+  "ms": 0.0,
+  "top": []
+ },
+ {
+  "query": "square root power exponent",
+  "ms": 0.1,
+  "top": []
+ },
+ {
+  "query": "sum of column values",
+  "ms": 0.1,
+  "top": [
+   {
+    "name": "sum_values",
+    "score": 0.492,
+    "desc": "Sum all values in a single column of eight numbers; total aggregate over one arena"
+   },
+   {
+    "name": "weighted_sum",
+    "score": 0.257,
+    "desc": "Weighted sum: dot product of a values column with a weights column, eight rows each"
+   },
+   {
+    "name": "clamp_sum",
+    "score": 0.194,
+    "desc": "Clamp each value into the range zero to ten, then sum the clamped values"
+   }
+  ]
+ },
+ {
+  "query": "weighted average",
+  "ms": 0.0,
+  "top": [
+   {
+    "name": "weighted_sum",
+    "score": 0.104,
+    "desc": "Weighted sum: dot product of a values column with a weights column, eight rows each"
+   }
+  ]
+ },
+ {
+  "query": "minimum maximum range",
+  "ms": 0.0,
+  "top": [
+   {
+    "name": "clamp_sum",
+    "score": 0.075,
+    "desc": "Clamp each value into the range zero to ten, then sum the clamped values"
+   }
+  ]
+ },
+ {
+  "query": "sort values",
+  "ms": 0.0,
+  "top": [
+   {
+    "name": "sum_values",
+    "score": 0.174,
+    "desc": "Sum all values in a single column of eight numbers; total aggregate over one arena"
+   },
+   {
+    "name": "weighted_sum",
+    "score": 0.052,
+    "desc": "Weighted sum: dot product of a values column with a weights column, eight rows each"
+   },
+   {
+    "name": "clamp_sum",
+    "score": 0.046,
+    "desc": "Clamp each value into the range zero to ten, then sum the clamped values"
+   }
+  ]
+ },
+ {
+  "query": "cumulative sum running total",
+  "ms": 0.0,
+  "top": [
+   {
+    "name": "sum_values",
+    "score": 0.554,
+    "desc": "Sum all values in a single column of eight numbers; total aggregate over one arena"
+   },
+   {
+    "name": "weighted_sum",
+    "score": 0.404,
+    "desc": "Weighted sum: dot product of a values column with a weights column, eight rows each"
+   },
+   {
+    "name": "clamp_sum",
+    "score": 0.292,
+    "desc": "Clamp each value into the range zero to ten, then sum the clamped values"
+   }
+  ]
+ }
+]

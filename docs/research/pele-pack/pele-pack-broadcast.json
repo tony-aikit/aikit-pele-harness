@@ -1,0 +1,16 @@
+{
+ "format": 1,
+ "name": "pele-broadcast-prototype",
+ "description": "x",
+ "functions": [
+  {
+   "name": "beam_midpoint_deflection",
+   "description": "Beam midpoint deflection delta=P*L^3/(48*E*I); repeat each of P,L,E,I eight times in frame",
+   "tags": [
+    "beam",
+    "deflection"
+   ],
+   "source": "cap 0x0\narena 0 len=8 lane=f64x8\narena 1 len=8 lane=f64x8\narena 2 len=8 lane=f64x8\narena 3 len=8 lane=f64x8\nnode $p = ArenaInput f64x8 a=0\nnode $l = ArenaInput f64x8 a=1\nnode $e = ArenaInput f64x8 a=2\nnode $i = ArenaInput f64x8 a=3\nnode $l2 = Mul f64x8 a=$l b=$l\nnode $l3 = Mul f64x8 a=$l2 b=$l\nnode $num = Mul f64x8 a=$p b=$l3\nnode $ei = Mul f64x8 a=$e b=$i\nnode $c = ConstF64 f64x1 const=48.0\nnode $den = Mul f64x8 a=$ei b=$c\nnode $d = Div f64x8 a=$num b=$den\nnode $s = ReduceSum f64x1 a=$d\nnode $eight = ConstF64 f64x1 const=8.0\nnode $out = Div f64x1 a=$s b=$eight\noutput $out\n"
+  }
+ ]
+}
