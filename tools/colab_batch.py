@@ -72,14 +72,6 @@ run([sys.executable, "tools/colab_batch.py"] + __BATCH_ARGS__, cwd=__REMOTE_DIR_
 """
 
 
-def utcnow():
-  return dt.datetime.now(dt.timezone.utc)
-
-
-def stamp():
-  return utcnow().strftime("%Y%m%d-%H%M%S")
-
-
 def parse_arms(value):
   """Accepts 'b0,v1' (comma or spaces) or a list; returns unique arm names."""
   names = (
@@ -104,16 +96,6 @@ def trial_plan(arms, repeats):
           for repeat in range(1, repeats + 1) for arm in arms]
 
 
-def _git_commit(ref="HEAD"):
-  try:
-    done = subprocess.run(
-        ["git", "-C", str(ROOT), "rev-parse", ref],
-        capture_output=True, text=True, timeout=10)
-  except (OSError, subprocess.SubprocessError):
-    return None
-  return done.stdout.strip() if done.returncode == 0 else None
-
-
 def cost_proxy(tokens):
   """Same hypothetical pricing formula as results/README.md, or None."""
   if not isinstance(tokens, dict):
@@ -130,12 +112,6 @@ def cost_proxy(tokens):
       + out * 3.75 / 1_000_000
   )
   return round(usd, 6)
-
-
-def _score(result):
-  grade = result.get("grade") if isinstance(result, dict) else None
-  score = grade.get("score") if isinstance(grade, dict) else None
-  return float(score) if isinstance(score, (int, float)) else None
 
 
 def summarize(rows):
@@ -172,8 +148,10 @@ def summarize(rows):
   return summary
 
 
-def local_command(args, arm, out_path):
-  """The run_local.py argv for one trial of arm at this budget."""
+def _run_one_trial(args, trial, index, total, out_dir, env):
+  arm, repeat = trial["arm"], trial["repeat"]
+  out_path = out_dir / f"{arm}-r{repeat}.json"
+  log_path = out_dir / f"{arm}-r{repeat}.log"
   cmd = [
       sys.executable, str(ROOT / "run_local.py"),
       "--task", args.task,
@@ -186,7 +164,41 @@ def local_command(args, arm, out_path):
   cmd += ARMS[arm]
   if getattr(args, "base_url", None):
     cmd += ["--base-url", args.base_url]
-  return cmd
+  print(f"[batch] trial {index}/{total}: arm={arm} repeat={repeat} -> {out_path}", flush=True)
+  started = time.monotonic()
+  rc, killed = _stream_trial(
+      cmd, ROOT, env, log_path, int(args.timeout_min * 60 + 180),
+      prefix=f"[{arm} r{repeat}] ")
+  wall = round(time.monotonic() - started, 1)
+  result, error = None, None
+  if killed:
+    error = f"trial timeout after {wall}s"
+  elif out_path.exists():
+    try:
+      result = json.loads(out_path.read_text())
+    except (OSError, ValueError) as exc:
+      error = f"unreadable result JSON: {exc}"
+  else:
+    error = f"run_local produced no --out file (exit {rc})"
+  if isinstance(result, dict) and result.get("error"):
+    error = error or str(result["error"])[:500]
+  tokens = result.get("tokens") if isinstance(result, dict) else None
+  grade = result.get("grade") if isinstance(result, dict) else None
+  score = grade.get("score") if isinstance(grade, dict) else None
+  score = float(score) if isinstance(score, (int, float)) else None
+  return {
+      "arm": arm,
+      "repeat": repeat,
+      "score": score,
+      "verify": result.get("verify") if isinstance(result, dict) else None,
+      "wall_s": wall,
+      "tokens": tokens,
+      "cost_proxy_usd": cost_proxy(tokens),
+      "error": error,
+      "returncode": rc,
+      "result_path": out_path.name,
+      "log_path": log_path.name,
+  }
 
 
 def _stream_trial(cmd, cwd, env, log_path, timeout_sec, prefix):
@@ -219,53 +231,6 @@ def _stream_trial(cmd, cwd, env, log_path, timeout_sec, prefix):
     timer.cancel()
 
 
-def _run_one_trial(args, trial, index, total, out_dir, env):
-  arm, repeat = trial["arm"], trial["repeat"]
-  out_path = out_dir / f"{arm}-r{repeat}.json"
-  log_path = out_dir / f"{arm}-r{repeat}.log"
-  cmd = local_command(args, arm, out_path)
-  print(f"[batch] trial {index}/{total}: arm={arm} repeat={repeat} -> {out_path}", flush=True)
-  started = time.monotonic()
-  rc, killed = _stream_trial(
-      cmd, ROOT, env, log_path, int(args.timeout_min * 60 + 180),
-      prefix=f"[{arm} r{repeat}] ")
-  wall = round(time.monotonic() - started, 1)
-  result, error = None, None
-  if killed:
-    error = f"trial timeout after {wall}s"
-  elif out_path.exists():
-    try:
-      result = json.loads(out_path.read_text())
-    except (OSError, ValueError) as exc:
-      error = f"unreadable result JSON: {exc}"
-  else:
-    error = f"run_local produced no --out file (exit {rc})"
-  if isinstance(result, dict) and result.get("error"):
-    error = error or str(result["error"])[:500]
-  tokens = result.get("tokens") if isinstance(result, dict) else None
-  return {
-      "arm": arm,
-      "repeat": repeat,
-      "score": _score(result),
-      "verify": result.get("verify") if isinstance(result, dict) else None,
-      "wall_s": wall,
-      "tokens": tokens,
-      "cost_proxy_usd": cost_proxy(tokens),
-      "error": error,
-      "returncode": rc,
-      "result_path": out_path.name,
-      "log_path": log_path.name,
-  }
-
-
-def _write_grid(path, grid):
-  path = Path(path)
-  path.parent.mkdir(parents=True, exist_ok=True)
-  tmp = path.with_suffix(path.suffix + ".tmp")
-  tmp.write_text(json.dumps(grid, indent=2) + "\n")
-  os.replace(tmp, path)
-
-
 def _print_summary(summary):
   for arm, data in summary.get("per_arm", {}).items():
     print(
@@ -278,20 +243,6 @@ def _print_summary(summary):
     print(f"[batch] delta v1 - b0 = {summary['delta_v1_minus_b0']:+.6f}", flush=True)
 
 
-def plan_command(args):
-  try:
-    arms, repeats = parse_arms(args.arms), args.repeats
-    trials = trial_plan(arms, repeats)
-  except ValueError as exc:
-    print(f"plan: {exc}", file=sys.stderr)
-    return 2
-  print(f"task={args.task} model={args.model} max_calls={args.max_calls} repeats={repeats}")
-  for number, trial in enumerate(trials, 1):
-    verify = "off (baseline)" if trial["arm"] == "b0" else "on (harness)"
-    print(f"trial {number}/{len(trials)}: arm={trial['arm']} repeat={trial['repeat']} verify={verify}")
-  return 0
-
-
 def run_grid(args):
   try:
     arms, repeats = parse_arms(args.arms), args.repeats
@@ -300,7 +251,11 @@ def run_grid(args):
     print(f"run: {exc}", file=sys.stderr)
     return 2
   if args.dry_run:
-    return plan_command(args)
+    print(f"task={args.task} model={args.model} max_calls={args.max_calls} repeats={repeats}")
+    for number, trial in enumerate(trials, 1):
+      verify = "off (baseline)" if trial["arm"] == "b0" else "on (harness)"
+      print(f"trial {number}/{len(trials)}: arm={trial['arm']} repeat={trial['repeat']} verify={verify}")
+    return 0
   if not (os.environ.get("GEMINI_API_KEY") or os.environ.get("OPENAI_API_KEY")):
     print("[batch] ERROR: set GEMINI_API_KEY (or OPENAI_API_KEY) on this machine first", file=sys.stderr)
     return 2
@@ -308,11 +263,19 @@ def run_grid(args):
   out_dir.mkdir(parents=True, exist_ok=True)
   grid_path = Path(args.json_out).expanduser().resolve() if args.json_out else out_dir / "colab-grid.json"
   env = {**os.environ, "VERIFY_EXTRA": str(args.verify_extra)}
-  commit = args.commit or os.environ.get("PELE_COMMIT") or _git_commit()
+  commit = args.commit or os.environ.get("PELE_COMMIT")
+  if not commit:
+    try:
+      done = subprocess.run(
+          ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+          capture_output=True, text=True, timeout=10)
+      commit = done.stdout.strip() if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError):
+      commit = None
   grid = {
       "kind": "pele-colab-batch",
       "label": "public smoke only: bundled tasks/beam-mini, not competition dev-set evidence",
-      "generated_at": utcnow().isoformat(),
+      "generated_at": dt.datetime.now(dt.timezone.utc).isoformat(),
       "task": args.task,
       "task_name": Path(args.task).name,
       "model": args.model,
@@ -334,8 +297,11 @@ def run_grid(args):
     row = _run_one_trial(args, trial, index, len(trials), out_dir, env)
     grid["rows"].append(row)
     grid["summary"] = summarize(grid["rows"])
-    grid["finished_at"] = utcnow().isoformat()
-    _write_grid(grid_path, grid)
+    grid["finished_at"] = dt.datetime.now(dt.timezone.utc).isoformat()
+    grid_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = grid_path.with_suffix(grid_path.suffix + ".tmp")
+    tmp_path.write_text(json.dumps(grid, indent=2) + "\n")
+    os.replace(tmp_path, grid_path)
   _print_summary(grid["summary"])
   print(f"[batch] grid -> {grid_path}", flush=True)
   return 0
@@ -349,18 +315,6 @@ def _bootstrap_sources(batch_args):
   )
 
 
-def _remote_plan(args, trials, out_path, session, commit, exec_timeout):
-  print("[remote] DRY RUN — no VM, no network, no key needed", flush=True)
-  print(f"[remote] session={session} auth={args.auth} ref={args.ref} commit={commit or '?'}")
-  print(f"[remote] task={args.task} model={args.model} arms={','.join(dict.fromkeys(a['arm'] for a in trials))}")
-  for number, trial in enumerate(trials, 1):
-    print(f"[remote] trial {number}/{len(trials)}: arm={trial['arm']} repeat={trial['repeat']}")
-  print(f"[remote] exec_timeout={exec_timeout}s (no-output deadline for colab exec)")
-  print(f"[remote] grid would download to: {out_path}")
-  print("[remote] steps: colab new (CPU, no GPU) -> colab upload -> colab exec (streamed)"
-        " -> colab download -> colab stop (finally)")
-
-
 def remote_command(args):
   try:
     arms = parse_arms(args.arms)
@@ -368,16 +322,30 @@ def remote_command(args):
   except ValueError as exc:
     print(f"remote: {exc}", file=sys.stderr)
     return 2
-  now = stamp()
+  now = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
   out_path = Path(args.out).expanduser() if args.out else ROOT / "runs" / f"colab-batch-{now}.json"
   session = args.session or f"pele-batch-{now}"
   key_name = ("GEMINI_API_KEY" if os.environ.get("GEMINI_API_KEY")
               else "OPENAI_API_KEY" if os.environ.get("OPENAI_API_KEY") else None)
-  commit = _git_commit(args.ref)
+  try:
+    done = subprocess.run(
+        ["git", "-C", str(ROOT), "rev-parse", args.ref],
+        capture_output=True, text=True, timeout=10)
+    commit = done.stdout.strip() if done.returncode == 0 else None
+  except (OSError, subprocess.SubprocessError):
+    commit = None
   exec_timeout = args.exec_timeout or max(900, int(args.timeout_min * 60 + 900))
   colab = args.colab or os.environ.get("COLAB_BIN") or shutil.which("colab")
   if args.dry_run:
-    _remote_plan(args, trials, out_path, session, commit, exec_timeout)
+    print("[remote] DRY RUN — no VM, no network, no key needed", flush=True)
+    print(f"[remote] session={session} auth={args.auth} ref={args.ref} commit={commit or '?'}")
+    print(f"[remote] task={args.task} model={args.model} arms={','.join(arms)}")
+    for number, trial in enumerate(trials, 1):
+      print(f"[remote] trial {number}/{len(trials)}: arm={trial['arm']} repeat={trial['repeat']}")
+    print(f"[remote] exec_timeout={exec_timeout}s (no-output deadline for colab exec)")
+    print(f"[remote] grid would download to: {out_path}")
+    print("[remote] steps: colab new (CPU, no GPU) -> colab upload -> colab exec (streamed)"
+          " -> colab download -> colab stop (finally)")
     return 0
   if not colab:
     print("[remote] ERROR: google-colab-cli 'colab' not found (pip install google-colab-cli,"
@@ -488,7 +456,8 @@ def build_parser():
 
   plan = subs.add_parser("plan", help="print the trial grid (offline)")
   _add_grid_options(plan)
-  plan.set_defaults(func=plan_command)
+  plan.set_defaults(func=run_grid, dry_run=True, out_dir="runs/colab-batch",
+                    json_out=None, commit=None)
 
   run = subs.add_parser("run", help="run the grid on this machine / inside the Colab VM")
   _add_grid_options(run)
