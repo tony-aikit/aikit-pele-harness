@@ -4,15 +4,49 @@
   "owner": "tony-aikit",
   "team": "AI Kit LLC",
   "metrics": {
-    "six_task_average": {"baseline_arm": 0.220, "current_harness": 0.223, "target_min_gain": 0.05, "target": 0.270},
-    "cost_proxy_vs_baseline": {"rule": "harness <= baseline", "current_delta_pct": -9},
-    "actual_spend_usd": {"rule": "== 0 unless the owner approves", "current": 0}
+    "eight_task_average": {
+      "baseline_arm": 0.312,
+      "current_harness": 0.326,
+      "target_min_gain": 0.05,
+      "target": 0.362,
+      "n_tasks": 8,
+      "runs_per_arm_per_task": 1,
+      "source": "results/summary.json#aggregates.eight_tasks_n1",
+      "note": "Verified 8-task paired table (PR #5, n=1/arm). Measured before PR #6, whose effect is still unmeasured."
+    },
+    "cost_proxy_vs_baseline": {
+      "rule": "harness <= baseline",
+      "current_delta_pct": -16.6
+    },
+    "actual_spend_usd": {
+      "rule": "== 0 unless the owner approves",
+      "current": 0
+    }
   },
   "hard_dates": [
-    {"name": "checkpoint", "at": "2026-12-16T17:59:00-06:00", "rule": "keep, change or stop the lever against the target"},
-    {"name": "final submission deadline", "at": "2027-01-05T17:59:00-06:00", "rule": "Writeup + commit SHA; owner submits"}
+    {
+      "name": "checkpoint",
+      "at": "2026-12-16T17:59:00-06:00",
+      "rule": "keep, change or stop the lever against the target",
+      "status": "missed; keep/change/stop decision still pending the owner (see MAINTAINER.md)"
+    },
+    {
+      "name": "final submission deadline",
+      "at": "2027-01-05T17:59:00-06:00",
+      "rule": "Writeup + commit SHA; owner submits"
+    }
   ],
-  "duties": ["triage issues and pull requests", "keep CI green", "propose harness experiments with a hypothesis, a cost estimate and a stop rule"],
-  "never": ["add secrets", "spend money", "submit to Kaggle", "post on Kaggle or social media", "merge without the owner (or an executor holding the owner's GO)"],
+  "duties": [
+    "triage issues and pull requests",
+    "keep CI green",
+    "propose harness experiments with a hypothesis, a cost estimate and a stop rule"
+  ],
+  "never": [
+    "add secrets",
+    "spend money",
+    "submit to Kaggle",
+    "post on Kaggle or social media",
+    "merge without the owner (or an executor holding the owner's GO)"
+  ],
   "numbers_policy": "Only verified numbers: a result counts when its results.json exists and measured=true; unmeasured tasks are never averaged in."
 }

@@ -34,15 +34,17 @@ def days_left(at, now):
 def main():
   goal = json.load(open(GOAL))
   now = dt.datetime.now(dt.timezone.utc)
-  m = goal["metrics"]["six_task_average"]
+  m = goal["metrics"]["eight_task_average"]
   lines = [f"# Maintainer report: {goal['title']}", f"_{now:%Y-%m-%d %H:%M} UTC · read-only · no LLM_", "", "## Goal",
-           f"- Six-task average: baseline {m['baseline_arm']:.3f} · harness {m['current_harness']:.3f} · "
+           f"- Eight-task average: baseline {m['baseline_arm']:.3f} · harness {m['current_harness']:.3f} · "
            f"target >= {m['target']:.3f} (gain needed {m['target'] - m['current_harness']:+.3f})",
            "- Cost: harness <= baseline · Spend: $0 (owner GO required otherwise)", "", "## Hard dates"]
   for d in goal["hard_dates"]:
     left = days_left(d["at"], now)
     flag = "PASSED" if left < 0 else f"{left:.1f} days left"
     lines.append(f"- **{d['name']}**: {d['at']} ({flag}) - {d['rule']}")
+    if d.get("status"):
+      lines.append(f"  - status: {d['status']}")
   runs = gh("run", "list", "-R", REPO, "--branch", "main", "--workflow", "CI", "--limit", "1", "--json", "conclusion,status,url,headSha")
   lines += ["", "## CI on main"]
   if runs:

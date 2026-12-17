@@ -1,5 +1,5 @@
 name: Harness experiment proposal
-description: Propose one change to test against the PELE goal (six-task average, cost <= baseline, $0 spend)
+description: Propose one change to test against the PELE goal (eight-task average, cost <= baseline, $0 spend)
 labels: [experiment]
 body:
   - type: textarea
