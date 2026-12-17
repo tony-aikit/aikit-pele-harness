@@ -70,7 +70,8 @@ def step_index(tj):
 
 def harness_events(run, task):
     ev = {"verify_enabled": None, "call_budget": None, "tool_calls": {}, "verify_checkpoint": 0,
-          "verify_rounds": 0, "call_budget_reached": False, "stop": None}
+          "verify_rounds": 0, "call_budget_reached": False, "stop": None,
+          "mcp_servers": None, "mcp_tools": None, "mcp_mode": None}
     files = agent_logs(run, task)
     if not files: return None
     txt = "\n".join(open(f, errors="ignore").read() for f in files)
@@ -78,7 +79,14 @@ def harness_events(run, task):
     if m:
         ev["verify_enabled"] = m.group(1) == "True"
         ev["call_budget"] = f"{m.group(2)}+{m.group(3)}"
-    for name in re.findall(r"^harness: (bash|read_file|write_file|model)\b", txt, re.M):
+    m = re.search(r"mcp_servers=(\d+) mcp_tools=(\d+) mcp_mode=(\w+)", txt)
+    if m:
+        ev["mcp_servers"], ev["mcp_tools"], ev["mcp_mode"] = (
+            int(m.group(1)), int(m.group(2)), m.group(3))
+    for name in re.findall(
+        r"^harness: ([A-Za-z0-9_-]+__[A-Za-z0-9_-]+"
+        r"|bash|read_file|write_file|edit_file|mcp_find|mcp_call|model)\b",
+        txt, re.M):
         ev["tool_calls"][name] = ev["tool_calls"].get(name, 0) + 1
     ev["verify_checkpoint"] = len(re.findall(r"harness: verify checkpoint", txt))
     ev["verify_rounds"] = len(re.findall(r"harness: verify round", txt))

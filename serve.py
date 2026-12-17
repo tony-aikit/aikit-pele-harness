@@ -12,11 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A minimal harness: one model, three tools, one loop.
+"""An AI Kit harness: one model, container tools, task MCP tools, one loop.
 
-The model gets the task and three tools that act in the task container. Each
-tool call runs there and its result goes back to the model, until the model
-answers without calling a tool. That answer is the final message.
+The model gets the task and tools that act in the task container. Besides the
+built-in bash/read_file/write_file tools, a task can offer its own applications
+through local MCP servers. Those tools are discovered per task and exposed to
+the model directly when the catalog is small, or through mcp_find/mcp_call
+when it is large. Each tool call runs in the task and its result goes back to
+the model, until the model answers without calling a tool. That answer is the
+final message.
 """
 
 import asyncio
@@ -81,7 +85,12 @@ async def pace(est_tokens):
       _sent.pop(0)
     last = _sent[-1][0] if _sent else 0
     used = sum(t for _, t in _sent)
-    if now - last >= MIN_INTERVAL and used + est_tokens <= TPM_LIMIT:
+    # A single prompt can be larger than TPM_LIMIT. Waiting for that budget
+    # can never succeed (used stays 0 without a request), so allow the call
+    # once there is no recent request in the window.
+    if now - last >= MIN_INTERVAL and (
+        not _sent or used + est_tokens <= TPM_LIMIT
+    ):
       return
     await asyncio.sleep(1.0)
 
@@ -96,16 +105,17 @@ SYSTEM = """You are an expert engineer working on a task in a Linux container wi
 act inside it, and bash starts in {workdir}. Read the task and the files it points to before you start. Compute with \
 code, not by hand. Write each deliverable exactly where and in the format the task asks, then open it again to check \
 it. When you are done, reply without calling a tool: a short summary of each deliverable, where it is, and the key \
-results."""
+results.{mcp}"""
 
 
-def tool(name, description, **params):
+def tool(name, description, required=None, **params):
   """Builds an OpenAI function-tool definition dictionary.
 
   Args:
     name: Tool function name.
     description: Human-readable tool description.
-    **params: Parameter names mapped to their JSON Schema type strings.
+    required: Parameter names the model must provide; defaults to all.
+    **params: Parameter names mapped to JSON Schema type strings or schemas.
 
   Returns:
     An OpenAI function-tool specification dictionary.
@@ -117,27 +127,386 @@ def tool(name, description, **params):
           "description": description,
           "parameters": {
               "type": "object",
-              "properties": {k: {"type": v} for k, v in params.items()},
-              "required": list(params),
+              "properties": {
+                  k: (v if isinstance(v, dict) else {"type": v})
+                  for k, v in params.items()
+              },
+              "required": list(params) if required is None else required,
           },
       },
   }
 
 
+def bool_arg(args, name, default=False):
+  """Reads a boolean tool argument, accepting only booleans or true/false."""
+  value = args.get(name, default)
+  if isinstance(value, bool):
+    return value
+  if isinstance(value, str):
+    lowered = value.strip().lower()
+    if lowered in ("true", "1"):
+      return True
+    if lowered in ("false", "0"):
+      return False
+  raise ValueError(f"{name} must be true or false")
+
+
 TOOLS = [
     tool(
         "bash",
-        "Run a bash command (120 s limit) and return its exit code and output.",
+        "Run a bash command in the task container and return its exit code and"
+        " output. timeout_sec defaults to 120 and is capped at 600.",
+        required=["command"],
         command="string",
+        timeout_sec={
+            "type": "integer",
+            "description": (
+                "Stop the command after this many seconds (default 120, max 600)."
+            ),
+            "minimum": 1,
+            "maximum": 600,
+        },
     ),
-    tool("read_file", "Read a text file.", path="string"),
+    tool(
+        "read_file",
+        "Read a text file from the task container.",
+        required=["path"],
+        path="string",
+    ),
     tool(
         "write_file",
-        "Create or overwrite a file; parent folders are created.",
+        "Create or overwrite a file; parent folders are created. Use"
+        " append=true to add a large file in parts.",
+        required=["path", "content"],
         path="string",
         content="string",
+        append={
+            "type": "boolean",
+            "description": "Add to the end of the file instead of overwriting.",
+        },
+    ),
+    tool(
+        "edit_file",
+        "Replace exact text in a file. old_text must occur exactly once unless"
+        " replace_all is true.",
+        required=["path", "old_text", "new_text"],
+        path="string",
+        old_text="string",
+        new_text="string",
+        replace_all={"type": "boolean"},
     ),
 ]
+
+# MCP tools are offered directly up to this many characters of function JSON in
+# one request and at most MAX_TOOLS functions in total (a provider limit).
+DIRECT_MCP_CHARS = int(os.environ.get("DIRECT_MCP_CHARS", "40000"))
+MCP_CONNECT_SEC = float(os.environ.get("MCP_CONNECT_SEC", "120"))
+MAX_TOOLS = 128
+
+MCP_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp_find",
+            "description": (
+                "Show the description and parameters of the task's own tools"
+                " that match a query."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": (
+                            "A tool name, or words describing what you need."
+                        ),
+                    }
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "mcp_call",
+            "description": "Run one of the task's own tools.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tool": {
+                        "type": "string",
+                        "description": "The tool's name as listed.",
+                    },
+                    "arguments": {
+                        "type": "object",
+                        "description": "The tool's JSON arguments (default {}).",
+                    },
+                },
+                "required": ["tool"],
+            },
+        },
+    },
+]
+
+MCP_DIRECT = (
+    "\n\nThe task also offers its own tools, exposed as the functions named"
+    " <server>__<tool>. They use the task's documents, spreadsheets, email,"
+    " CAD and other local applications."
+)
+MCP_CATALOG = (
+    "\n\nThe task also offers its own tools, listed below by server. Call"
+    " mcp_find to see a tool's parameters, then mcp_call to run it.\n"
+    "{catalog}"
+)
+
+
+def unique_name(name, taken):
+  """Returns `name` cut to 64 chars, with _2, _3, ... appended if taken."""
+  candidate, n = name[:64], 1
+  while candidate in taken:
+    n += 1
+    candidate = f"{name[:63 - len(str(n))]}_{n}"
+  return candidate
+
+
+class MCPServer(taskbridge.MCPClient):
+  """A task MCP server: handshake, tool discovery, and result formatting."""
+
+  def __init__(self, session, spec):
+    super().__init__(session, str(spec["url"]), client="aikit-harness")
+    self.name = str(spec.get("name") or "mcp")
+    self.tools = []
+
+  async def start(self):
+    """Initializes the MCP session and fetches the server's tool list."""
+    await self.initialize()
+    self.tools = await self.list_tools()
+
+  async def call(self, name, arguments):
+    """Calls tool `name` and returns its content as text.
+
+    Text blocks are joined; resources and links are included as compact JSON;
+    binary content is described rather than embedded in the conversation.
+    """
+    result = await self.call_tool(name, arguments)
+    parts = []
+    content = (
+        result.get("content") if isinstance(result.get("content"), list) else []
+    )
+    for item in content:
+      kind = item.get("type") if isinstance(item, dict) else None
+      if kind == "text":
+        parts.append(str(item.get("text", "")))
+      elif kind == "resource":
+        parts.append(json.dumps(item.get("resource"))[:RESULT_CHARS])
+      elif kind == "resource_link":
+        parts.append(json.dumps(item)[:RESULT_CHARS])
+      else:
+        parts.append(f"[{kind or 'unknown'} content not shown]")
+    if not parts and result.get("structuredContent") is not None:
+      parts.append(json.dumps(result["structuredContent"]))
+    text = "\n".join(parts) or "(no content)"
+    return f"error: {text}" if result.get("isError") else text
+
+
+class MCPGateway:
+  """The task's MCP servers and the tools they expose for one solve session.
+
+  Small catalogs become direct functions named `<server>__<tool>`. Larger ones
+  are kept behind mcp_find/mcp_call so every prompt does not carry hundreds of
+  schemas. The gateway works on one session only; no MCP server state is global.
+  """
+
+  def __init__(self, session):
+    self.session = session
+    self.servers = []
+    self.by_name = {}
+    self.functions = []
+    self.direct = False
+    self.catalog = ""
+    self.mode = "none"
+
+  async def connect(self):
+    """Connects to all task MCP servers and returns a system-prompt section."""
+    budget = MCP_CONNECT_SEC
+    left = self.session.time_left()
+    if left is not None:
+      budget = min(budget, max(1.0, left - WRAP_UP_SEC))
+    deadline = time.monotonic() + budget
+    for spec in self.session.mcp_servers:
+      if not isinstance(spec, dict):
+        continue
+      url = spec.get("url")
+      if not isinstance(url, str) or not url:
+        continue
+      remaining = deadline - time.monotonic()
+      if remaining <= 0:
+        await self.session.log("MCP tool discovery time budget exhausted")
+        break
+      server = MCPServer(self.session, spec)
+      try:
+        await asyncio.wait_for(server.start(), timeout=remaining)
+      except asyncio.TimeoutError:
+        await self.session.log(
+            f"MCP server {server.name} timed out during discovery"
+        )
+        continue
+      except taskbridge.Cancelled:
+        raise
+      except Exception as exc:  # a failed app must not abort the whole task
+        await self.session.log(
+            f"MCP server {server.name} unavailable: {type(exc).__name__}:"
+            f" {str(exc)[:200]}"
+        )
+        continue
+      if not server.tools:
+        await self.session.log(f"MCP server {server.name}: 0 tools")
+        continue
+      self.servers.append(server)
+      names = []
+      for definition in server.tools:
+        original = definition["name"]
+        base = re.sub(r"[^A-Za-z0-9_-]", "_", f"{server.name}__{original}")
+        if not re.match(r"[A-Za-z_]", base):
+          base = "_" + base
+        exposed = unique_name(base, self.by_name)
+        schema = definition.get("inputSchema")
+        schema = dict(schema) if isinstance(schema, dict) else {}
+        schema.pop("$schema", None)
+        if not schema:
+          schema = {"type": "object", "properties": {}}
+        elif "type" not in schema:
+          schema = {"type": "object", **schema}
+        self.by_name[exposed] = (server, definition)
+        names.append(exposed)
+        self.functions.append({
+            "type": "function",
+            "function": {
+                "name": exposed,
+                "description": str(
+                    definition.get("description") or original
+                )[:1024],
+                "parameters": schema,
+            },
+        })
+      self.catalog += f"\n{server.name}: {', '.join(names)}"
+      await self.session.log(
+          f"MCP server {server.name}: {len(server.tools)} tools"
+      )
+    if not self.by_name:
+      return ""
+    if (
+        len(json.dumps(self.functions)) <= DIRECT_MCP_CHARS
+        and len(TOOLS) + len(self.functions) <= MAX_TOOLS
+    ):
+      self.direct = True
+      self.mode = "direct"
+      return MCP_DIRECT
+    self.mode = "catalog"
+    return self.catalog_prompt()
+
+  def catalog_prompt(self):
+    """Returns the catalog-mode prompt for the tools discovered so far."""
+    return MCP_CATALOG.format(catalog=self.catalog)
+
+  def tool_specs(self):
+    """Returns the MCP function definitions to add to this task's tool list."""
+    if not self.by_name:
+      return []
+    return self.functions if self.direct else MCP_TOOLS
+
+  def find(self, query):
+    """Returns descriptions and parameter schemas for matching MCP tools."""
+    words = [w for w in re.split(r"[^a-z0-9]+", query.lower()) if w]
+
+    def score(item):
+      name, (_, definition) = item
+      text = f"{name} {definition.get('description') or ''}".lower()
+      return (
+          (query == name) * 100
+          + sum(word in name.lower() for word in words) * 3
+          + sum(word in text for word in words)
+      )
+
+    best = [
+        item
+        for item in sorted(self.by_name.items(), key=score, reverse=True)[:8]
+        if score(item) > 0
+    ]
+    if not best:
+      return (
+          f"no tool matches {query!r}; the available tool names are listed in"
+          " the system prompt"
+      )
+    found = []
+    for name, (_, definition) in best:
+      entry = (
+          f"{name}: {str(definition.get('description') or '')[:400]}\n"
+          "parameters: "
+          + json.dumps(
+              definition.get("inputSchema") or {}, separators=(",", ":"))
+      )
+      if len(entry) > RESULT_CHARS:
+        # Do not let the harness's middle-clip put its marker inside the JSON.
+        entry = (
+            entry[:RESULT_CHARS - 100].rstrip()
+            + "\n[... schema truncated; call the tool with a simple object ...]"
+        )
+      found.append(entry)
+    while len(found) > 1 and len("\n\n".join(found)) > RESULT_CHARS:
+      found.pop()
+    return "\n\n".join(found)[:RESULT_CHARS]
+
+  async def invoke(self, name, args):
+    """Runs a direct MCP tool or mcp_find/mcp_call; returns None if not ours."""
+    if name in self.by_name:
+      server, definition = self.by_name[name]
+      return await self._call_server_tool(name, server, definition, args)
+    if name == "mcp_find":
+      return self.find(str(args.get("query", "")))
+    if name == "mcp_call":
+      target = args.get("tool")
+      if not isinstance(target, str) or target not in self.by_name:
+        return f"error: there is no task tool named {target!r}; use mcp_find"
+      arguments = args.get("arguments") or {}
+      if isinstance(arguments, str):
+        try:
+          arguments = json.loads(arguments)
+        except ValueError as exc:
+          return f"error: the tool arguments are not valid JSON ({exc})"
+      if not isinstance(arguments, dict):
+        return "error: the tool arguments must be a JSON object"
+      server, definition = self.by_name[target]
+      return await self._call_server_tool(
+          target, server, definition, arguments)
+    return None
+
+  def call_timeout(self):
+    """Leaves room for the final summary before the evaluator deadline."""
+    left = self.session.time_left()
+    if left is None:
+      return None
+    if left < WRAP_UP_SEC:
+      return max(0.05, left)
+    return max(1.0, left - WRAP_UP_SEC)
+
+  async def _call_server_tool(self, name, server, definition, arguments):
+    """Calls one MCP tool without losing the task's wrap-up time."""
+    try:
+      result = server.call(definition["name"], arguments)
+      timeout = self.call_timeout()
+      if timeout is not None:
+        result = await asyncio.wait_for(result, timeout=timeout)
+      else:
+        result = await result
+      return result
+    except asyncio.TimeoutError:
+      return f"error: MCP tool {name} timed out before the task deadline"
+    except taskbridge.Cancelled:
+      raise
+    except Exception as exc:
+      return f"error: MCP tool {name} failed: {type(exc).__name__}: {exc}"
 
 
 def clip(text):
@@ -190,7 +559,7 @@ def marked(messages):
   return out
 
 
-async def run_tool(session, fn):
+async def run_tool(session, fn, gateway=None):
   """Executes a single tool call in the task container and returns its output.
 
   Rewrites `fn["arguments"]` as canonical JSON (or `"{}"` if invalid) so the
@@ -200,6 +569,7 @@ async def run_tool(session, fn):
   Args:
     session: Active `taskbridge.Session` connected to the task container.
     fn: Function-call dictionary containing `name` and `arguments`.
+    gateway: Optional `MCPGateway` for this task's own MCP tools.
 
   Returns:
     The clipped tool output or error string to send back to the model.
@@ -217,21 +587,63 @@ async def run_tool(session, fn):
         " again"
     )
   try:
+    if gateway is not None:
+      handled = await gateway.invoke(name, args)
+      if handled is not None:
+        return clip(handled)
     if name == "bash":
-      result = await session.exec(args["command"])
-      return clip(f"exit code {result['exit_code']}\n{result['output']}")
-    if name == "read_file":
+      timeout = args.get("timeout_sec", 120)
+      if timeout is None:
+        timeout = 120
+      try:
+        timeout = int(timeout)
+      except (TypeError, ValueError):
+        return "error: timeout_sec must be an integer"
+      if timeout < 1:
+        return "error: timeout_sec must be at least 1"
+      timeout = min(timeout, taskbridge.MAX_TIMEOUT_SEC)
+      left = session.time_left()
+      if left is not None:
+        timeout = min(timeout, max(1, int(left - WRAP_UP_SEC)))
+      result = await session.exec(args["command"], timeout_sec=timeout)
+      timed_out = " (timed out)" if result.get("timed_out") else ""
       return clip(
-          (await session.read_file(args["path"])).decode("utf-8", "replace")
+          f"exit code {result['exit_code']}{timed_out}\n{result['output']}"
       )
+    if name == "read_file":
+      data = await session.read_file(args["path"])
+      if b"\0" in data[:8192]:
+        return (
+            f"{args['path']} is a binary file ({len(data)} bytes);"
+            " inspect it with bash (python3, unzip -l, ...)"
+        )
+      return clip(data.decode("utf-8", "replace") or "(empty file)")
     if name == "write_file":
+      append = bool_arg(args, "append")
       return (
-          f"wrote {await session.write_file(args['path'], args['content'])}"
+          f"wrote {await session.write_file(args['path'], args['content'], append)}"
           f" bytes to {args['path']}"
       )
+    if name == "edit_file":
+      path, old_text, new_text = args["path"], args["old_text"], args["new_text"]
+      replace_all = bool_arg(args, "replace_all")
+      text = (await session.read_file(path)).decode("utf-8")
+      count = text.count(old_text) if old_text else 0
+      if count == 0:
+        return f"error: old_text was not found in {path}"
+      if count > 1 and not replace_all:
+        return (
+            f"error: old_text occurs {count} times in {path}; add context to"
+            " make it unique, or set replace_all"
+        )
+      await session.write_file(
+          path,
+          text.replace(old_text, new_text, -1 if replace_all else 1),
+      )
+      return f"replaced {count if replace_all else 1} occurrence(s) in {path}"
     return f"error: there is no tool named {name}"
   # ValueError: content with an unpaired surrogate
-  except (taskbridge.TaskError, KeyError, ValueError) as exc:
+  except (taskbridge.TaskError, KeyError, TypeError, ValueError) as exc:
     return f"error: {type(exc).__name__}: {exc}"
 
 
@@ -264,6 +676,11 @@ async def recover(session, messages, exc, waits, until):
   left = session.time_left()
   if left is not None and left > until:
     wait = min(wait, left - until)
+  elif left is not None:
+    wait = min(wait, max(0.0, left - 1.0))
+  if wait <= 0:
+    await session.log("not enough time to retry the model call")
+    return False
   await session.log(
       f"model call failed ({str(exc)[:200]}); again in {wait:.0f} s"
   )
@@ -303,7 +720,7 @@ async def shorten(session, messages):
 
 
 async def solve(session):
-  """Runs the minimal tool-calling loop on `session` until completion.
+  """Runs the tool-calling loop on `session` until completion.
 
   Args:
     session: Active `taskbridge.Session` for the task.
@@ -311,40 +728,97 @@ async def solve(session):
   Returns:
     The final summary message from the model.
   """
+  gateway = MCPGateway(session)
+  mcp_prompt = await gateway.connect()
+  tools = TOOLS + gateway.tool_specs()
   messages = [
-      {"role": "system", "content": SYSTEM.format(workdir=session.workdir)},
+      {"role": "system", "content": SYSTEM.format(
+          workdir=session.workdir, mcp=mcp_prompt)},
       {"role": "user", "content": session.instruction},
   ]
   # head: the start of an answer cut off at the output limit
   nudges, head, waits = 0, "", iter(RETRY_WAITS)
   spec = verify.spec_from_instruction(session.instruction, session.workdir)
   calls, rounds, checkpointed, last_prompt = 0, 0, False, 4000
-  await session.log(f"verify={VERIFY} budget={MAX_CALLS}+{VERIFY_EXTRA if VERIFY else 0} spec={spec}")
+  extra_granted = False  # VERIFY_EXTRA unlocks only after the verifier finds a gap
+  await session.log(
+      f"verify={VERIFY} budget={MAX_CALLS}+{VERIFY_EXTRA if VERIFY else 0}"
+      f" files={len(spec['files'])} dirs={len(spec['dirs'])}"
+      f" mcp_servers={len(session.mcp_servers)} mcp_tools={len(gateway.by_name)}"
+      f" mcp_mode={gateway.mode} spec={spec}"
+  )
   while True:
-    budget = MAX_CALLS + (VERIFY_EXTRA if VERIFY and rounds else 0)
+    budget = MAX_CALLS + (VERIFY_EXTRA if VERIFY and extra_granted else 0)
     if calls >= budget:
+      # The base budget can end on a tool-calling turn, before the usual
+      # after-a-final-answer check. Check the disk here. If a gap exists and
+      # this is the first gap round, unlock VERIFY_EXTRA so the model can act
+      # on the feedback.
+      time_left = session.time_left()
+      if (
+          VERIFY
+          and not extra_granted
+          and VERIFY_EXTRA > 0
+          and (time_left is None or time_left > WRAP_UP_SEC)
+      ):
+        gaps = await verify.check(session, spec)
+        if gaps:
+          rounds += 1
+          extra_granted = True
+          await session.log(f"verify round {rounds}: {gaps}")
+          messages.append({
+              "role": "user",
+              "content": verify.gap_message(
+                  gaps, MAX_CALLS + VERIFY_EXTRA - calls),
+          })
+          continue
+        await session.log("verify at call cap: OK")
       await session.log(f"call budget reached ({calls})")
       return session.final_message
     await pace(last_prompt)
     left = session.time_left()  # None when the task has no time limit
+    if left is not None and left <= 0:
+      await session.log("time limit reached before the next model call")
+      return session.final_message
     wrap_up = left is not None and left < WRAP_UP_SEC
     if wrap_up and messages[-1:] != [WRAP_UP]:  # asked once, also on a retry
       messages.append(dict(WRAP_UP))
+    timeout = None
+    if left is not None:
+      timeout = max(0.05, left) if wrap_up else max(1.0, left - WRAP_UP_SEC)
     try:  # a call still running when the wrap-up starts is stopped
       reply = await asyncio.wait_for(
           client.chat.completions.create(
               model=MODEL,
               messages=marked(messages),
-              tools=TOOLS,
+              tools=tools,
               tool_choice="none" if wrap_up else "auto",
               reasoning_effort=EFFORT,
               max_completion_tokens=MAX_OUTPUT_TOKENS,
           ),
-          None if left is None or wrap_up else left - WRAP_UP_SEC,
+          timeout,
       )
     except asyncio.TimeoutError:
+      if wrap_up:
+        await session.log("wrap-up model call timed out")
+        return session.final_message
       continue
     except openai.APIError as exc:
+      # Some providers reject a complex MCP JSON Schema in a function
+      # declaration. The catalog path sends no task schemas with the request;
+      # switch to it rather than ending the task on that 400.
+      if (
+          gateway.direct
+          and getattr(exc, "status_code", None) == 400
+          and not CONTEXT_FULL.search(str(exc))
+      ):
+        gateway.direct = False
+        gateway.mode = "catalog_fallback"
+        tools = TOOLS + gateway.tool_specs()
+        messages[0]["content"] = SYSTEM.format(
+            workdir=session.workdir, mcp=gateway.catalog_prompt())
+        await session.log("MCP direct schemas rejected; using catalog mode")
+        continue
       if await recover(session, messages, exc, waits, WRAP_UP_SEC):
         continue
       raise
@@ -377,6 +851,7 @@ async def solve(session):
         gaps = await verify.check(session, spec)
         if gaps:
           rounds += 1
+          extra_granted = True
           await session.log(f"verify round {rounds}: {gaps}")
           if message.content:
             messages.append(turn)
@@ -403,7 +878,7 @@ async def solve(session):
       await session.log(
           f"{call['function']['name']} {call['function']['arguments'][:200]}"
       )
-      content = await run_tool(session, call["function"])
+      content = await run_tool(session, call["function"], gateway)
       messages.append(
           {"role": "tool", "tool_call_id": call["id"], "content": content}
       )
@@ -411,13 +886,14 @@ async def solve(session):
       messages[-1][
           "content"
       ] += f"\n[{int(session.time_left() // 60)} minutes left]"
-    messages[-1]["content"] += f"\n[model call {calls} of {MAX_CALLS}]"
+    messages[-1]["content"] += f"\n[model call {calls} of {budget}]"
     if VERIFY and not checkpointed and calls >= int(0.6 * MAX_CALLS):
       checkpointed = True
       gaps = await verify.check(session, spec)
       if gaps:
         await session.log(f"verify checkpoint: {gaps}")
         messages.append({"role": "user", "content": verify.checkpoint_message(gaps, calls, MAX_CALLS)})
+        extra_granted = True  # the gap is actionable: unlock the verification calls
 
 
 if __name__ == "__main__":
