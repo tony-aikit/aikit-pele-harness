@@ -33,7 +33,7 @@ The raw trajectories and deliverables are competition data, so only measurements
 
 ### Current optimization candidate (not yet measured)
 
-The verified table above was measured before the next changes, so its numbers are unchanged and do not cover them. Evidence from the 8-task runs found two blockers: (1) `VERIFY_EXTRA` could not unlock when the base call cap ended on a tool call or when the 60% checkpoint found a gap — in fact four primary verify-on runs had a gap checkpoint but never received extra calls, and both runs that hit the cap scored 0; (2) the harness never exposed the task's MCP tools, although the [competition kit](https://github.com/google-research/ple) says 12 dev tasks serve project applications over MCP.
+The verified table above was measured before the next changes, so its numbers are unchanged and do not cover them. Evidence from the 8-task runs found two blockers: (1) `VERIFY_EXTRA` could not unlock when the base call cap ended on a tool call or when the 60% checkpoint found a gap — in fact four primary verify-on runs had a gap checkpoint but never received extra calls, and the two verify-on runs that reached the base call cap scored 0.000 (data-hall-mep-routing) and 0.072 (foundation-strategy; records: `verify_checkpoint=1, verify_rounds=0`, `call_budget_reached=true`); (2) the harness never exposed the task's MCP tools, although the [competition kit](https://github.com/google-research/ple) says 12 dev tasks serve project applications over MCP.
 
 This branch makes gap feedback unlock `VERIFY_EXTRA` once (the checkpoint, the call-cap check and the ordinary final check all trigger it) and adds per-task MCP discovery, direct/catalog exposure and call dispatch. It also adds OOXML validity checks for docx/xlsx/pptx, hardened fallback checks, and the bounded built-in tools noted above. New tests cover these paths. A paired dev rerun on the allowed model is still needed before claiming a score; the 8-task mean above is not evidence for these changes.
 
@@ -49,6 +49,8 @@ python run_local.py --task tasks/beam-mini --no-verify  # baseline arm
 ```
 
 Or open the notebook with the badge above (`notebooks/colab_quickstart.ipynb`): it installs the two dependencies, clones this repo, reads `GEMINI_API_KEY` from Colab Secrets, runs the bundled task and prints the grade. A run is about 15 model calls. `tasks/beam-mini` is an original beam check written for this repo; it contains no competition data.
+
+**Paired Colab batch (self-dog lane).** For repeated paired smoke runs (`b0` no-verify vs `v1` verify) use the zero-tunnel ephemeral CPU batch: `python tools/colab_batch.py plan`, `DRY_RUN=1 bash scripts/run-colab-batch.sh`, or `GEMINI_API_KEY=... bash scripts/run-colab-batch.sh`. It uses `google-colab-cli` with the same shape as the Embabel self-dog Colab loop: everything runs inside one disposable VM, output streams to the log, the JSON grid downloads to `runs/` (gitignored), and the VM is stopped in a `finally`. No tunnel, no public port, CPU only. Setup, auth, cost notes and a macOS launchd example: [`deploy/colab/README.md`](deploy/colab/README.md).
 
 **Local MCP tools (public-data runs only).** `run_local.py` can attach a local stdio MCP server with `--mcp-server "NAME=COMMAND [ARGS...]"` (repeatable) or a JSON list in `PELE_MCP_SERVERS` (`{name, command, args, env?}` objects). For example: `--mcp-server "rulite=$HOME/.local/bin/rulite-mcp"`. These extra servers exist only on this local path; a competition session still uses only the task-provided servers. The gateway accepts both the task's Streamable-HTTP servers (`url`) and stdio servers (`command`, `args`, optional `env`, `cwd`); a crashed or hung stdio server is skipped and its process is reaped when the run ends. `--out PATH` writes the same result JSON that is printed after `=== RESULT ===`.
 
@@ -79,6 +81,7 @@ CI (`.github/workflows/ci.yml`) runs lint, unit tests including a mocked end-to-
 | `local_session.py`, `run_local.py` | Docker-free session and runner |
 | `tasks/beam-mini/` | Original demo task with data and reference grader |
 | `notebooks/colab_quickstart.ipynb` | Colab quickstart |
+| `tools/colab_batch.py`, `scripts/run-colab-batch.sh`, `deploy/colab/` | Zero-tunnel ephemeral Colab CPU batch (plan/run/remote) and docs |
 | `tools/`, `maintainer/`, `.github/` | Notebook checker, maintainer report and goal file, CI |
 | `tests/` | Offline unit tests (`python -m unittest discover -s tests`) |
 | `results/` | Verified per-task results, summary and sanitized run records (measurements only) |
