@@ -16,6 +16,7 @@ import asyncio
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import sys
 import tempfile
@@ -24,6 +25,27 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 GEMINI_OPENAI = "https://generativelanguage.googleapis.com/v1beta/openai"
+
+
+def parse_mcp_server(text):
+  """Parses NAME=COMMAND [ARGS...] into a stdio MCP server spec (argv safe)."""
+  name, sep, command = text.partition("=")
+  if not sep or not name.strip():
+    raise ValueError(f"expected NAME=COMMAND [ARGS...], got {text!r}")
+  parts = shlex.split(command)
+  if not parts:
+    raise ValueError(f"no command after '=' in {text!r}")
+  return {"name": name.strip(), "command": parts[0], "args": parts[1:]}
+
+
+def mcp_servers_from_env(raw):
+  """Reads PELE_MCP_SERVERS: a JSON list of MCP server spec objects."""
+  if not raw or not raw.strip():
+    return []
+  data = json.loads(raw)
+  if not isinstance(data, list) or not all(isinstance(s, dict) for s in data):
+    raise ValueError("PELE_MCP_SERVERS must be a JSON list of server specs")
+  return data
 
 
 def main():
@@ -37,7 +59,18 @@ def main():
   ap.add_argument("--min-interval", default="4.5", help="seconds between model calls (free-tier pacing)")
   ap.add_argument("--keep", action="store_true", help="keep the temp workdir and print its path")
   ap.add_argument("--workdir", help="use this folder instead of a temp one (must not exist)")
+  ap.add_argument("--out", help="also write the RESULT JSON to this path")
+  ap.add_argument(
+      "--mcp-server", action="append", default=[], metavar="NAME=COMMAND [ARGS...]",
+      help="attach an extra stdio MCP server for public-data runs (repeatable); "
+           "competition sessions never use this flag")
   args = ap.parse_args()
+
+  try:
+    mcp_servers = mcp_servers_from_env(os.environ.get("PELE_MCP_SERVERS"))
+    mcp_servers += [parse_mcp_server(spec) for spec in args.mcp_server]
+  except ValueError as exc:
+    ap.error(str(exc))
 
   key = os.environ.get("GEMINI_API_KEY") or os.environ.get("OPENAI_API_KEY")
   if not key:
@@ -65,8 +98,12 @@ def main():
     shutil.copytree(os.path.join(task, "data"), os.path.join(workdir, "data"), dirs_exist_ok=True)
   instruction = open(os.path.join(task, "instruction.md")).read().replace("{workdir}", workdir)
 
-  session = LocalSession(instruction, workdir, timeout_sec=int(args.timeout_min * 60))
+  session = LocalSession(
+      instruction, workdir, timeout_sec=int(args.timeout_min * 60),
+      mcp_servers=mcp_servers)
   print(f"task={task}\nworkdir={workdir}\nmodel={args.model} verify={not args.no_verify} max_calls={args.max_calls}", flush=True)
+  if mcp_servers:
+    print("mcp_servers=" + ",".join(str(s.get("name", "mcp")) for s in mcp_servers), flush=True)
   error = None
   try:
     asyncio.run(serve.solve(session))
@@ -84,6 +121,12 @@ def main():
     result["grade"] = mod.grade(workdir)
   print("\n=== RESULT ===")
   print(json.dumps(result, indent=2))
+  if args.out:
+    out_path = os.path.abspath(args.out)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    with open(out_path, "w") as fh:
+      json.dump(result, fh, indent=2)
+    print("result written to", out_path, file=sys.stderr)
   if args.keep or args.workdir:
     print("workdir kept at", workdir)
   else:

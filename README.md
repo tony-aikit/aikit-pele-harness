@@ -50,6 +50,8 @@ python run_local.py --task tasks/beam-mini --no-verify  # baseline arm
 
 Or open the notebook with the badge above (`notebooks/colab_quickstart.ipynb`): it installs the two dependencies, clones this repo, reads `GEMINI_API_KEY` from Colab Secrets, runs the bundled task and prints the grade. A run is about 15 model calls. `tasks/beam-mini` is an original beam check written for this repo; it contains no competition data.
 
+**Local MCP tools (public-data runs only).** `run_local.py` can attach a local stdio MCP server with `--mcp-server "NAME=COMMAND [ARGS...]"` (repeatable) or a JSON list in `PELE_MCP_SERVERS` (`{name, command, args, env?}` objects). For example: `--mcp-server "rulite=$HOME/.local/bin/rulite-mcp"`. These extra servers exist only on this local path; a competition session still uses only the task-provided servers. The gateway accepts both the task's Streamable-HTTP servers (`url`) and stdio servers (`command`, `args`, optional `env`, `cwd`); a crashed or hung stdio server is skipped and its process is reaped when the run ends. `--out PATH` writes the same result JSON that is printed after `=== RESULT ===`.
+
 **Limits of the no-Docker path:** no isolation (the agent's bash runs as you; use a disposable VM), no competition scoring, and only the bundled task. It demonstrates the agent loop and verification layer; it does not reproduce competition results.
 
 ## Run the real competition
