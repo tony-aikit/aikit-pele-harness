@@ -124,6 +124,12 @@ class ColabBatchTests(unittest.TestCase):
         self.assertIn("colab stop", out)
         self.assertFalse(os.path.exists(d))
 
+    def test_generated_bootstrap_compiles_and_uses_the_vm_python(self):
+        src = colab_batch._bootstrap_sources(["run", "--arms", "b0,v1"])
+        compile(src, "<bootstrap>", "exec")
+        self.assertNotIn(sys.executable, src)
+        self.assertIn("sys.executable, \"tools/colab_batch.py\"", src)
+
     def test_remote_failure_still_stops_its_session(self):
         calls = []
 
