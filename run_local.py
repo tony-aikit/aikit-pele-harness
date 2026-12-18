@@ -51,7 +51,7 @@ def mcp_servers_from_env(raw):
 def main():
   ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
   ap.add_argument("--task", default=os.path.join(HERE, "tasks", "beam-mini"))
-  ap.add_argument("--model", default=os.environ.get("MODEL_NAME", "gemini-3.5-flash-lite"))
+  ap.add_argument("--model", default=os.environ.get("MODEL_NAME", "gemini-helium"))
   ap.add_argument("--base-url", default=os.environ.get("OPENAI_BASE_URL", GEMINI_OPENAI))
   ap.add_argument("--max-calls", type=int, default=25, help="model-call budget (default 25)")
   ap.add_argument("--no-verify", action="store_true", help="turn the verification layer off (baseline arm)")

@@ -40,13 +40,17 @@ ROOT = HERE.parent
 REMOTE_DIR = "/content/pele"
 REMOTE_OUT_DIR = "out/colab-batch"
 REMOTE_GRID = f"{REMOTE_DIR}/{REMOTE_OUT_DIR}/colab-grid.json"
-DEFAULT_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_MODEL = "gemini-helium"
 # b0 is the baseline arm (verification off); v1 is the harness (verification on).
 ARMS = {"b0": ["--no-verify"], "v1": []}
-COST_PROXY_NOTE = (
-    "hypothetical gemini-3.8-flash list rates, USD: "
-    "(input-cached)*0.75/M + cached*0.075/M + output*3.75/M; not money spent"
-)
+# Hypothetical paid-tier list rates, USD per 1M tokens (standard). All of these
+# models have a free tier; the proxy only exists to compare arms, not spend.
+MODEL_PRICES = {
+    "gemini-helium": {"input": 1.50, "cached": 0.075, "output": 7.50},
+    "gemini-3.8-flash": {"input": 0.75, "cached": 0.075, "output": 3.75},
+    "gemini-3.5-flash-lite": {"input": 0.30, "cached": 0.03, "output": 2.50},
+}
+COST_PROXY_NOTE = "hypothetical paid-tier list rates for the chosen model; not money spent"
 
 _BOOTSTRAP = """import os
 import subprocess
@@ -96,9 +100,10 @@ def trial_plan(arms, repeats):
           for repeat in range(1, repeats + 1) for arm in arms]
 
 
-def cost_proxy(tokens):
-  """Same hypothetical pricing formula as results/README.md, or None."""
-  if not isinstance(tokens, dict):
+def cost_proxy(tokens, model=None):
+  """Hypothetical list-price cost of these tokens for `model`, or None."""
+  price = MODEL_PRICES.get(model or DEFAULT_MODEL)
+  if not isinstance(tokens, dict) or price is None:
     return None
   try:
     total_in = float(tokens.get("input", 0) or 0)
@@ -107,9 +112,9 @@ def cost_proxy(tokens):
   except (TypeError, ValueError):
     return None
   usd = (
-      max(0.0, total_in - cached) * 0.75 / 1_000_000
-      + cached * 0.075 / 1_000_000
-      + out * 3.75 / 1_000_000
+      max(0.0, total_in - cached) * price["input"] / 1_000_000
+      + cached * price["cached"] / 1_000_000
+      + out * price["output"] / 1_000_000
   )
   return round(usd, 6)
 
@@ -193,7 +198,7 @@ def _run_one_trial(args, trial, index, total, out_dir, env):
       "verify": result.get("verify") if isinstance(result, dict) else None,
       "wall_s": wall,
       "tokens": tokens,
-      "cost_proxy_usd": cost_proxy(tokens),
+      "cost_proxy_usd": cost_proxy(tokens, args.model),
       "error": error,
       "returncode": rc,
       "result_path": out_path.name,
