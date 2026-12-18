@@ -1,5 +1,5 @@
 name: aikit-v1
-model_api: openai-compatible/gemini-3.5-flash-lite
+model_api: openai-compatible/gemini-helium
 model_base_url: https://generativelanguage.googleapis.com/v1beta/openai
 install: >-
   uv venv --python 3.12 /opt/harness/venv

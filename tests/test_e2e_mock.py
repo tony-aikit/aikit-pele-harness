@@ -62,7 +62,8 @@ def run(model, extra=()):
   srv = serve(model)
   try:
     with tempfile.TemporaryDirectory() as d:
-      env = {**os.environ, "GEMINI_API_KEY": "not-a-real-key"}
+      env = {k: v for k, v in os.environ.items() if k != "MODEL_NAME"}
+      env["GEMINI_API_KEY"] = "not-a-real-key"
       p = subprocess.run(
           [sys.executable, os.path.join(ROOT, "run_local.py"), "--task", os.path.join(ROOT, "tasks", "beam-mini"),
            "--base-url", f"http://127.0.0.1:{srv.server_port}/v1", "--min-interval", "0",
@@ -90,6 +91,7 @@ class MockEndToEnd(unittest.TestCase):
     ])
     out, _ = run(m)
     self.assertEqual(out["grade"]["score"], 1.0, out)
+    self.assertEqual(out["model"], "gemini-helium")
     self.assertEqual(len(m.requests), 3)
     self.assertEqual(out["tokens"]["calls"], 3)
 

@@ -29,6 +29,8 @@ Model `gemini-3.5-flash-lite` (free tier; **not** a competition model); judge `g
 
 Reading: the verification layer is cheap (cost proxy −16.6% over 8 tasks) and removes the "nothing written to disk" failure, but on a small free-tier model it does **not** move the score enough. Our own bar was +0.05; the 8-task gain is +0.014. N is small (8 tasks, one run per arm) and noisy. For reference the official starter (Pi on Claude Opus 5.5) scores 0.491 on the 29 dev tasks. Actual spend so far: $0.
 
+The table above was measured with `gemini-3.5-flash-lite`. Since 2026-12-18 the default model for new `run_local.py` / Colab batch runs is **`gemini-helium`** (Google's latest recommended Gemini model, free tier); that change is not measured yet and the table is unchanged.
+
 The raw trajectories and deliverables are competition data, so only measurements are published (see [`results/README.md`](results/README.md)). To reproduce the loop without Docker, use the Colab notebook below; it runs the bundled original task, not the competition dev tasks.
 
 ### Current optimization candidate (not yet measured)

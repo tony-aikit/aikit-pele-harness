@@ -33,6 +33,15 @@ class ColabBatchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             colab_batch.trial_plan(["b0"], 0)
 
+    def test_default_model_is_gemini_helium_and_cost_proxy_uses_its_rates(self):
+        self.assertEqual(colab_batch.DEFAULT_MODEL, "gemini-helium")
+        self.assertEqual(
+            colab_batch.cost_proxy({"input": 1_000_000, "cached": 0, "output": 1_000_000}),
+            9.0)
+        self.assertEqual(
+            colab_batch.cost_proxy({"input": 1_000_000, "cached": 1_000_000, "output": 0}),
+            0.075)
+
     def test_summarize_mean_delta_errors_and_cost_proxy(self):
         rows = [
             {"arm": "b0", "score": 0.2, "tokens": {"input": 1000, "cached": 0, "output": 100, "calls": 2}, "wall_s": 10.0},
@@ -52,13 +61,14 @@ class ColabBatchTests(unittest.TestCase):
 
     def test_plan_command_lists_every_trial(self):
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf):
+        with mock.patch.dict(os.environ, {}, clear=True), contextlib.redirect_stdout(buf):
             rc = colab_batch.main(["plan", "--arms", "b0,v1", "--repeats", "2"])
         out = buf.getvalue()
         self.assertEqual(rc, 0)
         self.assertEqual(out.count("trial "), 4)
         self.assertIn("arm=b0 repeat=2", out)
         self.assertIn("arm=v1 repeat=1", out)
+        self.assertIn("model=gemini-helium", out)
 
     def test_run_with_a_local_fake_model_writes_the_grid(self):
         class H(BaseHTTPRequestHandler):
@@ -90,7 +100,7 @@ class ColabBatchTests(unittest.TestCase):
                         "run", "--arms", "b0,v1", "--repeats", "1",
                         "--out-dir", d, "--max-calls", "2", "--min-interval", "0",
                         "--timeout-min", "5", "--base-url",
-                        f"http://127.0.0.1:{srv.server_port}/v1", "--model", "mock-model",
+                        f"http://127.0.0.1:{srv.server_port}/v1", "--model", "gemini-helium",
                     ])
                 self.assertEqual(rc, 0, buf.getvalue()[-2000:])
                 with open(os.path.join(d, "colab-grid.json")) as fh:
